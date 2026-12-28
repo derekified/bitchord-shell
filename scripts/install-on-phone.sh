@@ -56,6 +56,12 @@ if [[ -z "$BIN_SRC" ]]; then
     exit 1
   fi
 fi
+if [[ -x /usr/local/bin/bitchord-stop-all.sh ]]; then
+  /usr/local/bin/bitchord-stop-all.sh || true
+elif [[ -x "$REPO_ROOT/scripts/bitchord-stop-all.sh" ]]; then
+  bash "$REPO_ROOT/scripts/bitchord-stop-all.sh" || true
+fi
+
 install -Dm755 "$BIN_SRC" /usr/bin/bitchord-shell
 
 if [[ "$SKIP_PLAYER" != "1" ]]; then
@@ -78,6 +84,8 @@ install -Dm755 "$REPO_ROOT/scripts/bitchord-wayland-env.sh" /usr/local/bin/bitch
 install -Dm755 "$REPO_ROOT/scripts/bitchord-shell-launch.sh" /usr/local/bin/bitchord-shell-launch.sh
 install -Dm755 "$REPO_ROOT/scripts/bitchord-launch-native.sh" /usr/local/bin/bitchord-launch-native.sh
 install -Dm755 "$REPO_ROOT/scripts/bitchord-doctor.sh" /usr/local/bin/bitchord-doctor
+install -Dm755 "$REPO_ROOT/scripts/bitchord-stop-all.sh" /usr/local/bin/bitchord-stop-all.sh
+install -Dm755 "$REPO_ROOT/scripts/bitchord-force-start.sh" /usr/local/bin/bitchord-force-start.sh
 install -Dm755 "$REPO_ROOT/scripts/extract-deb-icons.sh" /usr/local/bin/bitchord-extract-deb-icons.sh
 install -Dm644 "$REPO_ROOT/system/bitchord-shell.service" /etc/systemd/system/bitchord-shell.service
 install -Dm644 "$REPO_ROOT/system/bitchord-sync.service" /etc/systemd/system/bitchord-sync.service
@@ -85,7 +93,8 @@ install -Dm644 "$REPO_ROOT/system/bitchord-player.service" /etc/systemd/system/b
 install -Dm644 "$REPO_ROOT/system/samba-inbox.conf.snippet" /etc/samba/bitchord-inbox.conf
 install -Dm644 "$REPO_ROOT/docs/BITCHORD-NATIVE.md" /usr/share/doc/bitchord-shell/BITCHORD-NATIVE.md
 mkdir -p /etc/bitchord
-if [[ -n "$SESSION_USER" && -n "$SESSION_UID" ]]; then
+if [[ -n "$SESSION_USER" && -n "$SESSION_UID" ]] && \
+   { [[ ! -f /etc/bitchord/player.env ]] || [[ "${BITCHORD_REWRITE_PLAYER_ENV:-}" == "1" ]]; }; then
   cat >/etc/bitchord/player.env <<ENV
 # Phone login that owns the Wayland session (required for UI).
 BITCHORD_SESSION_USER=$SESSION_USER
@@ -121,25 +130,26 @@ grep -q 'bitchord-inbox.conf' /etc/samba/smb.conf 2>/dev/null || \
   echo 'include = /etc/samba/bitchord-inbox.conf' >> /etc/samba/smb.conf
 
 systemctl enable --now NetworkManager bluetooth 2>/dev/null || true
-systemctl daemon-reload
-if [[ "$SKIP_PLAYER" != "1" ]]; then
-  systemctl enable bitchord-player.service 2>/dev/null || true
-fi
-systemctl enable bitchord-shell.service bitchord-sync.service 2>/dev/null || true
 systemctl enable smb 2>/dev/null || true
+
+echo "==> Quit old shell/player and force-start BitChord"
+export BITCHORD_SKIP_PLAYER="$SKIP_PLAYER"
+if ! /usr/local/bin/bitchord-force-start.sh; then
+  echo "Note: force-start failed (often: no Wayland yet). Unlock the display, then: sudo bitchord-force-start.sh" >&2
+fi
 
 cat <<MSG
 
 Installed (native Linux — no Android).
 
-IMPORTANT: UI needs an active Wayland session on the phone (log in locally).
-Services wait for a Wayland socket, then run as BITCHORD_SESSION_USER in /etc/bitchord/player.env
-(current: ${SESSION_USER:-<set BITCHORD_SESSION_USER manually>}).
+Stopped any previous bitchord-shell / bitchord player and force-started systemd units.
+UI still needs an active Wayland session (unlock the phone display).
 
-After you unlock the graphical session:
-  sudo systemctl restart bitchord-player bitchord-shell
+Session user: ${SESSION_USER:-set BITCHORD_SESSION_USER in /etc/bitchord/player.env}
+
   bitchord-doctor
   journalctl -u bitchord-shell -u bitchord-player -f
+  sudo bitchord-force-start.sh
 
 BitChord local library: /var/lib/bitchord/Music/Library
 See /usr/share/doc/bitchord-shell/BITCHORD-NATIVE.md
