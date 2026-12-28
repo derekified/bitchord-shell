@@ -122,6 +122,8 @@ install -Dm755 "$REPO_ROOT/scripts/bitchord-force-start.sh" /usr/local/bin/bitch
 install -Dm755 "$REPO_ROOT/scripts/setup-phone.sh" /usr/local/bin/bitchord-setup-phone
 install -Dm755 "$REPO_ROOT/scripts/stop-omarchy-shell.sh" /usr/local/bin/stop-omarchy-shell.sh
 install -Dm755 "$REPO_ROOT/scripts/switch-from-omarchy.sh" /usr/local/bin/bitchord-switch-from-omarchy
+install -Dm755 "$REPO_ROOT/scripts/enable-bitchord-default-shell.sh" /usr/local/bin/enable-bitchord-default-shell.sh
+install -Dm755 "$REPO_ROOT/scripts/omarchy-launch-shell-stub" /usr/local/bin/omarchy-launch-shell-stub
 install -Dm755 "$REPO_ROOT/scripts/extract-deb-icons.sh" /usr/local/bin/bitchord-extract-deb-icons.sh
 install -Dm644 "$REPO_ROOT/system/bitchord-shell.service" /etc/systemd/system/bitchord-shell.service
 install -Dm644 "$REPO_ROOT/system/bitchord-sync.service" /etc/systemd/system/bitchord-sync.service

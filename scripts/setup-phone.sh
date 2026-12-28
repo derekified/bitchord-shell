@@ -11,10 +11,12 @@ cd "$REPO_ROOT"
 
 DO_PULL=0
 REQUIRE_PLAYER=0
+REPLACE_OMARCHY=0
 for arg in "$@"; do
   case "$arg" in
     --pull) DO_PULL=1 ;;
     --with-player) REQUIRE_PLAYER=1 ;;
+    --replace-omarchy) REPLACE_OMARCHY=1 ;;
     -h|--help)
       sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
@@ -96,6 +98,13 @@ sudo \
   "$SCRIPT_DIR/install-on-phone.sh"
 
 echo
+if [[ "$REPLACE_OMARCHY" -eq 1 ]]; then
+  echo "==> Replace Omarchy shell at login"
+  "$SCRIPT_DIR/enable-bitchord-default-shell.sh" || true
+  "$SCRIPT_DIR/switch-from-omarchy.sh" || true
+fi
+
 echo "Done. Unlock the display (Wayland), then if needed:"
 echo "  sudo bitchord-force-start.sh"
 echo "  bitchord-doctor"
+echo "  ./scripts/switch-from-omarchy.sh   # stop Quickshell + persistent login hook"

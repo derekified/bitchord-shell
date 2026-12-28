@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Drop-in: ~/.local/bin/omarchy-launch-shell (earlier in PATH than /usr/bin).
+# Hyprland autostart runs omarchy-launch-shell — this starts BitChord instead of Quickshell.
+set -euo pipefail
+exec /usr/local/bin/bitchord-shell-launch.sh "$@"

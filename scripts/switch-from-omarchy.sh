@@ -14,6 +14,13 @@ fi
 
 "$STOP"
 
+if [[ -x "$SCRIPT_DIR/enable-bitchord-default-shell.sh" ]]; then
+  echo "==> Install login hook (stub omarchy-launch-shell → BitChord)"
+  "$SCRIPT_DIR/enable-bitchord-default-shell.sh"
+elif [[ -x /usr/local/bin/enable-bitchord-default-shell.sh ]]; then
+  /usr/local/bin/enable-bitchord-default-shell.sh
+fi
+
 echo "==> Start BitChord"
 if [[ -x /usr/local/bin/bitchord-force-start.sh ]]; then
   sudo BITCHORD_SESSION_USER="$(id -un)" BITCHORD_REWRITE_PLAYER_ENV=1 \

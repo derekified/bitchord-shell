@@ -46,7 +46,31 @@ grep -r omarchy-launch-shell ~/.config/omarchy ~/.config/hypr 2>/dev/null
 pgrep -af omarchy-launch-shell
 ```
 
-For a **persistent** handoff you need either to stop calling `omarchy-launch-shell` at session start (Omarchy-specific override — only if you know you won’t need the Omarchy UI on that boot), or run `switch-from-omarchy.sh` after each graphical login (e.g. from a user systemd oneshot). We don’t patch Omarchy packages from this repo; treat that as advanced.
+### Persistent: BitChord on every login
+
+`switch-from-omarchy.sh` runs **`enable-bitchord-default-shell.sh`**, which:
+
+1. Installs **`~/.local/bin/omarchy-launch-shell`** (stub that execs BitChord — wins over `/usr/bin` when Hyprland autostart uses `PATH`).
+2. Enables **`bitchord-shell-user.service`** (stops stray Quickshell and keeps BitChord up).
+
+One-time:
+
+```bash
+./scripts/enable-bitchord-default-shell.sh
+# or: switch-from-omarchy.sh
+```
+
+Then **log out and in** (or reboot).
+
+**Undo:** `rm ~/.local/bin/omarchy-launch-shell` and `systemctl --user disable --now bitchord-shell-user.service`
+
+### Blank screen after switching
+
+Older builds drew **nothing** in player mode (transparent overlay for a BitChord player underneath). Without the player you only saw a thin status bar.
+
+Current builds use **standalone home** (wallpaper + card) unless `bitchord-player.service` is active (`BITCHORD_SHELL_PASSTHROUGH=1`). Rebuild/install the latest `bitchord-shell` binary, then restart.
+
+Optional Hyprland fullscreen pin: copy [config/hypr/bitchord-shell.conf](../config/hypr/bitchord-shell.conf) into `~/.config/hypr/conf.d/`.
 
 ## Go back to Omarchy shell
 

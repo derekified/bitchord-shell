@@ -11,7 +11,7 @@ use app::App;
 use layout::{H, W};
 use sdl2::event::Event;
 use sdl2::keyboard::Keycode;
-use sdl2::video::{GLContext, GLProfile};
+use sdl2::video::{FullscreenType, GLContext, GLProfile};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Instant;
@@ -38,13 +38,19 @@ fn run() -> Result<(), String> {
     gl_attr.set_context_profile(GLProfile::GLES);
     gl_attr.set_context_version(3, 0);
 
-    let window = video
+    let mut window = video
         .window("BitChord Shell", (W * scale) as u32, (H * scale) as u32)
         .position_centered()
         .resizable()
         .opengl()
         .build()
         .map_err(|e| e.to_string())?;
+
+    if want_fullscreen_window() {
+        window
+            .set_fullscreen(FullscreenType::Desktop)
+            .map_err(|e| e.to_string())?;
+    }
 
     let _ctx: GLContext = window.gl_create_context().map_err(|e| e.to_string())?;
     let gl = Rc::new(unsafe {
@@ -155,6 +161,19 @@ fn run_screenshot(path: PathBuf) -> Result<(), String> {
     img.save(&path).map_err(|e| e.to_string())?;
     eprintln!("wrote {}", path.display());
     Ok(())
+}
+
+fn want_fullscreen_window() -> bool {
+    if std::env::var("BITCHORD_SHELL_PREVIEW")
+        .map(|v| v == "1")
+        .unwrap_or(false)
+    {
+        return false;
+    }
+    match std::env::var("BITCHORD_SHELL_FULLSCREEN") {
+        Ok(v) if v == "0" || v.eq_ignore_ascii_case("false") => false,
+        _ => true,
+    }
 }
 
 fn parse_scale() -> f32 {
