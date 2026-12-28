@@ -4,6 +4,8 @@
 
 See [ARCHITECTURE.md](./ARCHITECTURE.md) for the full stack (Waydroid hosting, NetworkManager/BlueZ, Samba inbox, `.deb` status icons).
 
+**Installing on a phone over SSH (no `cargo` on device):** [INSTALL-PHONE.md](./INSTALL-PHONE.md)
+
 ## Build (desktop preview)
 
 **Arch / ALARM:**

@@ -1,0 +1,46 @@
+name: Build aarch64 binary
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: System dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libsdl2-dev libegl1-mesa-dev libgles2-mesa-dev pkg-config
+
+      - name: cargo build
+        run: cargo build --release --locked
+
+      - name: Archive
+        run: |
+          strip target/release/bitchord-shell || true
+          install -Dm755 target/release/bitchord-shell dist/bitchord-shell
+          cp -a scripts system dist/
+          tar -czf bitchord-shell-aarch64.tar.gz -C dist .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bitchord-shell-aarch64
+          path: bitchord-shell-aarch64.tar.gz
+
+      - name: Release on tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: bitchord-shell-aarch64.tar.gz
