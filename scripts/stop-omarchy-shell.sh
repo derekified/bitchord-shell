@@ -14,6 +14,8 @@ sleep 0.5
 # Stragglers (mobile package names vary by version)
 pkill -TERM -f 'omamobile-shell' 2>/dev/null
 pkill -TERM -f 'qs -n -p' 2>/dev/null
+pkill -TERM -f 'omamobile.*osk' 2>/dev/null
+pkill -TERM -f 'omarchy.*osk' 2>/dev/null
 
 if pgrep -x quickshell >/dev/null || pgrep -f omarchy-launch-shell >/dev/null; then
   echo "Still running — sending SIGKILL"

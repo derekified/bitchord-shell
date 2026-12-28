@@ -95,6 +95,33 @@ Then **log out and in** (or reboot).
 
 **Undo:** `rm ~/.local/bin/omarchy-launch-shell` and `systemctl --user disable --now bitchord-shell-user.service`
 
+### Only the Omarchy on-screen keyboard appears
+
+Omarchy Mobile ties the **GNOME accessibility on-screen keyboard** to apps that use **Wayland text-input** (SDL can trigger it). BitChord has no text fields.
+
+After `git pull` and reinstalling the binary:
+
+```bash
+./scripts/bitchord-suppress-omarchy-osk.sh   # runs automatically from bitchord-shell-launch.sh
+sudo bitchord-force-start.sh
+```
+
+Manual check:
+
+```bash
+pgrep -af quickshell    # should be empty if Omarchy shell was removed
+gsettings get org.gnome.desktop.a11y.applications screen-keyboard-enabled
+```
+
+If Quickshell is still running, run `./scripts/remove-omarchy-mobile-shell.sh` again and log out/in.
+
+Rebuild on device so SDL hints + fullscreen fixes apply:
+
+```bash
+BITCHORD_BUILD_ON_DEVICE=1 ./scripts/ensure-bitchord-shell-binary.sh
+sudo BITCHORD_SHELL_BIN="$HOME/bitchord-shell/bitchord-shell" ./scripts/install-on-phone.sh
+```
+
 ### Blank screen after switching
 
 Older builds drew **nothing** in player mode (transparent overlay for a BitChord player underneath). Without the player you only saw a thin status bar.

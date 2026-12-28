@@ -43,12 +43,23 @@ wait_for_wayland() {
 
 wait_for_wayland
 
+SUPPRESS="$SCRIPT_DIR/bitchord-suppress-omarchy-osk.sh"
+[[ -f "$SUPPRESS" ]] || SUPPRESS=/usr/local/bin/bitchord-suppress-omarchy-osk.sh
+[[ -x "$SUPPRESS" ]] && "$SUPPRESS" || true
+
 RUN_AS=(runuser -u "$SESSION_USER" --)
 if [[ "$(id -un)" == "$SESSION_USER" ]]; then
   RUN_AS=()
 fi
 
 exec "${RUN_AS[@]}" env \
+  GTK_IM_MODULE=none \
+  QT_IM_MODULE=none \
+  SDL_IM_MODULE=none \
+  GLIMMER_IM_MODULE=none \
+  MOZ_DISABLE_IMMODULE=1 \
+  SDL_IME_SHOW_UI=0 \
+  SDL_IME_INTERNAL_EDITING=0 \
   SDL_VIDEODRIVER="$SDL_VIDEODRIVER" \
   SDL_VIDEO_FULLSCREEN="$SDL_VIDEO_FULLSCREEN" \
   BITCHORD_STATUS_ICONS="$BITCHORD_STATUS_ICONS" \

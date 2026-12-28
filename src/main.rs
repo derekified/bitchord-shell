@@ -11,7 +11,7 @@ use app::App;
 use layout::{H, W};
 use sdl2::event::Event;
 use sdl2::keyboard::Keycode;
-use sdl2::video::{FullscreenType, GLContext, GLProfile};
+use sdl2::video::{GLContext, GLProfile};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Instant;
@@ -31,6 +31,7 @@ fn run() -> Result<(), String> {
         return run_screenshot(path);
     }
     let scale = parse_scale();
+    configure_sdl_kiosk_hints();
     let sdl = sdl2::init().map_err(|e| e.to_string())?;
     let video = sdl.video().map_err(|e| e.to_string())?;
 
@@ -38,19 +39,14 @@ fn run() -> Result<(), String> {
     gl_attr.set_context_profile(GLProfile::GLES);
     gl_attr.set_context_version(3, 0);
 
-    let mut window = video
-        .window("BitChord Shell", (W * scale) as u32, (H * scale) as u32)
-        .position_centered()
-        .resizable()
-        .opengl()
-        .build()
-        .map_err(|e| e.to_string())?;
-
-    if want_fullscreen_window() {
-        window
-            .set_fullscreen(FullscreenType::Desktop)
-            .map_err(|e| e.to_string())?;
+    let base = video.window("BitChord Shell", (W * scale) as u32, (H * scale) as u32);
+    let mut window = if want_fullscreen_window() {
+        base.opengl().fullscreen_desktop().build()
+    } else {
+        base.opengl().position_centered().resizable().build()
     }
+    .map_err(|e| e.to_string())?;
+    window.raise();
 
     let _ctx: GLContext = window.gl_create_context().map_err(|e| e.to_string())?;
     let gl = Rc::new(unsafe {
@@ -113,6 +109,7 @@ fn run() -> Result<(), String> {
                 {
                     app.handle_touch_move(x * W, y * H);
                 }
+                Event::TextInput { .. } | Event::TextEditing { .. } => {}
                 _ => {}
             }
         }
@@ -161,6 +158,13 @@ fn run_screenshot(path: PathBuf) -> Result<(), String> {
     img.save(&path).map_err(|e| e.to_string())?;
     eprintln!("wrote {}", path.display());
     Ok(())
+}
+
+fn configure_sdl_kiosk_hints() {
+    let _ = sdl2::hint::set("SDL_IME_SHOW_UI", "0");
+    let _ = sdl2::hint::set("SDL_IME_INTERNAL_EDITING", "0");
+    let _ = sdl2::hint::set("SDL_VIDEO_MINIMIZE_ON_FOCUS_LOSS", "0");
+    let _ = sdl2::hint::set("SDL_TOUCH_MOUSEID", "");
 }
 
 fn want_fullscreen_window() -> bool {
