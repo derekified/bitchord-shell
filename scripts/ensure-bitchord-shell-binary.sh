@@ -21,7 +21,8 @@ extract_from_tgz() {
   local tgz="$1"
   [[ -f "$tgz" ]] || return 1
   echo "==> Extract bitchord-shell from $tgz"
-  tar -xzf "$tgz" -C "$REPO_ROOT" bitchord-shell
+  tar -xzf "$tgz" -C "$REPO_ROOT" bitchord-shell shaders 2>/dev/null || \
+    tar -xzf "$tgz" -C "$REPO_ROOT" bitchord-shell
   chmod +x "$OUT"
   return 0
 }

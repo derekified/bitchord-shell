@@ -2,6 +2,7 @@ mod app;
 mod gesture;
 mod ios27;
 mod layout;
+mod log;
 mod render;
 mod shell;
 mod system;
@@ -11,6 +12,7 @@ use app::App;
 use layout::{H, W};
 use sdl2::event::Event;
 use sdl2::keyboard::Keycode;
+use sdl2::event::WindowEvent;
 use sdl2::video::{GLContext, GLProfile};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -24,15 +26,28 @@ fn main() {
 }
 
 fn run() -> Result<(), String> {
+    if std::env::args().any(|a| a == "--version" || a == "-V") {
+        eprintln!("bitchord-shell {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
     if std::env::args().any(|a| a == "--sync-indexer") {
         return run_sync_indexer();
+    }
+    if std::env::args().any(|a| a == "--self-test") {
+        return run_self_test();
     }
     if let Some(path) = parse_screenshot_path() {
         return run_screenshot(path);
     }
+    log::info(format!("bitchord-shell {}", env!("CARGO_PKG_VERSION")));
+    log::log_display_env();
     let scale = parse_scale();
     configure_sdl_kiosk_hints();
     let sdl = sdl2::init().map_err(|e| e.to_string())?;
+    log::info(format!(
+        "SDL_VIDEODRIVER={}",
+        std::env::var("SDL_VIDEODRIVER").unwrap_or_else(|_| "default".into())
+    ));
     let video = sdl.video().map_err(|e| e.to_string())?;
 
     let gl_attr = video.gl_attr();
@@ -47,6 +62,13 @@ fn run() -> Result<(), String> {
     }
     .map_err(|e| e.to_string())?;
     window.raise();
+    window.show();
+
+    let (dw, dh) = window.drawable_size();
+    let (lw, lh) = window.size();
+    log::info(format!(
+        "window logical={lw}x{lh} drawable={dw}x{dh} scale={scale}"
+    ));
 
     let _ctx: GLContext = window.gl_create_context().map_err(|e| e.to_string())?;
     let gl = Rc::new(unsafe {
@@ -54,7 +76,9 @@ fn run() -> Result<(), String> {
     });
 
     let shader_root = shader_dir();
-    let renderer = render::Renderer::new(gl.clone(), shader_root)?;
+    log::info(format!("shaders: {}", shader_root.display()));
+    let mut renderer = render::Renderer::new(gl.clone(), shader_root)?;
+    renderer.set_framebuffer_size(dw, dh);
     let mut app = App::new();
 
     let mut event_pump = sdl.event_pump().map_err(|e| e.to_string())?;
@@ -66,8 +90,18 @@ fn run() -> Result<(), String> {
         let dt = (now - last).as_secs_f32().min(0.05);
         last = now;
 
+        let (dw, dh) = window.drawable_size();
+        renderer.set_framebuffer_size(dw, dh);
+
         for event in event_pump.poll_iter() {
             match event {
+                Event::Window { win_event: WindowEvent::Resized(_, _), .. }
+                | Event::Window { win_event: WindowEvent::Exposed, .. } =>
+                {
+                    let (dw, dh) = window.drawable_size();
+                    renderer.set_framebuffer_size(dw, dh);
+                    log::info(format!("framebuffer resize → {dw}x{dh}"));
+                }
                 Event::Quit { .. } => running = false,
                 Event::KeyDown {
                     keycode: Some(Keycode::Escape),
@@ -160,11 +194,48 @@ fn run_screenshot(path: PathBuf) -> Result<(), String> {
     Ok(())
 }
 
+fn run_self_test() -> Result<(), String> {
+    log::info("self-test: display + GLES init");
+    log::log_display_env();
+    configure_sdl_kiosk_hints();
+    let shader_root = shader_dir();
+    log::info(format!("shaders: {}", shader_root.display()));
+    if !shader_root.is_dir() {
+        return Err(format!("shader dir missing: {}", shader_root.display()));
+    }
+    for name in [
+        "fullscreen.vert",
+        "rounded.frag",
+        "solid.frag",
+        "textured.frag",
+    ] {
+        let p = shader_root.join(name);
+        if !p.is_file() {
+            return Err(format!("missing shader: {}", p.display()));
+        }
+    }
+    let sdl = sdl2::init().map_err(|e| e.to_string())?;
+    let video = sdl.video().map_err(|e| e.to_string())?;
+    let gl_attr = video.gl_attr();
+    gl_attr.set_context_profile(GLProfile::GLES);
+    gl_attr.set_context_version(3, 0);
+    let mut base = video.window("BitChord Self Test", 64, 64);
+    let window = base.opengl().hidden().build().map_err(|e| e.to_string())?;
+    let _ctx = window.gl_create_context().map_err(|e| e.to_string())?;
+    let gl = Rc::new(unsafe {
+        glow::Context::from_loader_function(|s| video.gl_get_proc_address(s) as *const _)
+    });
+    let _renderer = render::Renderer::new(gl, shader_root)?;
+    log::info("self-test OK (GLES + shaders)");
+    Ok(())
+}
+
 fn configure_sdl_kiosk_hints() {
     let _ = sdl2::hint::set("SDL_IME_SHOW_UI", "0");
     let _ = sdl2::hint::set("SDL_IME_INTERNAL_EDITING", "0");
     let _ = sdl2::hint::set("SDL_VIDEO_MINIMIZE_ON_FOCUS_LOSS", "0");
     let _ = sdl2::hint::set("SDL_TOUCH_MOUSEID", "");
+    let _ = sdl2::hint::set("SDL_VIDEO_WAYLAND_WM_CLASS", "bitchord-shell");
 }
 
 fn want_fullscreen_window() -> bool {

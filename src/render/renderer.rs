@@ -26,6 +26,8 @@ pub struct Renderer {
     icon_tex: glow::Texture,
     pub qw: i32,
     pub qh: i32,
+    fb_w: i32,
+    fb_h: i32,
     pub text: RefCell<TextEngine>,
 }
 
@@ -97,6 +99,8 @@ impl Renderer {
         Ok(Self {
             gl,
             shader_root,
+            fb_w: W as i32,
+            fb_h: H as i32,
             quad_vao,
             quad_vbo,
             prog_wall,
@@ -214,10 +218,15 @@ impl Renderer {
         }
     }
 
+    pub fn set_framebuffer_size(&mut self, w: u32, h: u32) {
+        self.fb_w = (w.max(1)) as i32;
+        self.fb_h = (h.max(1)) as i32;
+    }
+
     pub fn begin_frame(&self) {
         unsafe {
             self.gl.bind_framebuffer(glow::FRAMEBUFFER, None);
-            self.gl.viewport(0, 0, W as i32, H as i32);
+            self.gl.viewport(0, 0, self.fb_w, self.fb_h);
             self.gl.clear_color(0.02, 0.02, 0.05, 1.0);
             self.gl.clear(glow::COLOR_BUFFER_BIT);
             self.gl.enable(glow::BLEND);

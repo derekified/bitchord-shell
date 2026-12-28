@@ -39,8 +39,10 @@ pub fn load_shader_pair(
     vert_path: &Path,
     frag_path: &Path,
 ) -> Result<glow::Program, String> {
-    let vert_src = std::fs::read_to_string(vert_path).map_err(|e| e.to_string())?;
-    let frag_src = std::fs::read_to_string(frag_path).map_err(|e| e.to_string())?;
+    let vert_src = std::fs::read_to_string(vert_path)
+        .map_err(|e| format!("{}: {e}", vert_path.display()))?;
+    let frag_src = std::fs::read_to_string(frag_path)
+        .map_err(|e| format!("{}: {e}", frag_path.display()))?;
     let vs = compile_shader(gl, glow::VERTEX_SHADER, &vert_src)?;
     let fs = compile_shader(gl, glow::FRAGMENT_SHADER, &frag_src)?;
     link_program(gl, vs, fs)

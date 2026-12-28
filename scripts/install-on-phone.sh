@@ -125,6 +125,8 @@ install -Dm755 "$REPO_ROOT/scripts/switch-from-omarchy.sh" /usr/local/bin/bitcho
 install -Dm755 "$REPO_ROOT/scripts/bitchord-user-session.sh" /usr/local/bin/bitchord-user-session.sh
 install -Dm755 "$REPO_ROOT/scripts/bitchord-user-start.sh" /usr/local/bin/bitchord-user-start.sh
 install -Dm755 "$REPO_ROOT/scripts/bitchord-suppress-omarchy-osk.sh" /usr/local/bin/bitchord-suppress-omarchy-osk.sh
+install -Dm755 "$REPO_ROOT/scripts/bitchord-pick-sdl-driver.sh" /usr/local/bin/bitchord-pick-sdl-driver.sh
+install -Dm755 "$REPO_ROOT/scripts/package-aarch64-dist.sh" /usr/local/bin/bitchord-package-aarch64-dist.sh
 install -Dm755 "$REPO_ROOT/scripts/enable-bitchord-default-shell.sh" /usr/local/bin/enable-bitchord-default-shell.sh
 install -Dm755 "$REPO_ROOT/scripts/omarchy-launch-shell-stub" /usr/local/bin/omarchy-launch-shell-stub
 install -Dm755 "$REPO_ROOT/scripts/omarchy-restart-shell-stub" /usr/local/bin/omarchy-restart-shell-stub

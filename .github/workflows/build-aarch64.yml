@@ -21,10 +21,8 @@ jobs:
           export PKG_CONFIG_PATH=/usr/lib/aarch64-linux-gnu/pkgconfig
           cargo build --release --target aarch64-unknown-linux-gnu --locked
           mkdir -p dist
-          strip target/aarch64-unknown-linux-gnu/release/bitchord-shell || true
-          install -Dm755 target/aarch64-unknown-linux-gnu/release/bitchord-shell dist/bitchord-shell
-          cp -a scripts system dist/
-          tar -czf dist/bitchord-shell-aarch64.tar.gz -C dist bitchord-shell scripts system
+          chmod +x scripts/package-aarch64-dist.sh
+          ./scripts/package-aarch64-dist.sh target/aarch64-unknown-linux-gnu/release/bitchord-shell
       - uses: actions/upload-artifact@v4
         with:
           name: bitchord-shell-aarch64

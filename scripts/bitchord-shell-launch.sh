@@ -17,10 +17,23 @@ if [[ -z "$SESSION_USER" ]]; then
   exit 1
 fi
 
-export SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-wayland}"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=bitchord-pick-sdl-driver.sh
+source "${SCRIPT_DIR}/bitchord-pick-sdl-driver.sh" 2>/dev/null || \
+  source /usr/local/bin/bitchord-pick-sdl-driver.sh 2>/dev/null || \
+  export SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-wayland}"
 export SDL_VIDEO_FULLSCREEN="${SDL_VIDEO_FULLSCREEN:-1}"
 export BITCHORD_STATUS_ICONS="${BITCHORD_STATUS_ICONS:-/usr/share/bitchord-shell/status-icons}"
-export BITCHORD_SHADER_DIR="${BITCHORD_SHADER_DIR:-/usr/share/bitchord-shell/shaders}"
+if [[ -z "${BITCHORD_SHADER_DIR:-}" ]]; then
+  if [[ -d /usr/share/bitchord-shell/shaders ]]; then
+    BITCHORD_SHADER_DIR=/usr/share/bitchord-shell/shaders
+  elif [[ -d "${HOME:-/root}/bitchord-shell/shaders" ]]; then
+    BITCHORD_SHADER_DIR="${HOME:-/root}/bitchord-shell/shaders"
+  else
+    BITCHORD_SHADER_DIR=/usr/share/bitchord-shell/shaders
+  fi
+  export BITCHORD_SHADER_DIR
+fi
 export BITCHORD_SHELL_FULLSCREEN="${BITCHORD_SHELL_FULLSCREEN:-1}"
 if systemctl is-active --quiet bitchord-player.service 2>/dev/null; then
   export BITCHORD_SHELL_PASSTHROUGH="${BITCHORD_SHELL_PASSTHROUGH:-1}"
