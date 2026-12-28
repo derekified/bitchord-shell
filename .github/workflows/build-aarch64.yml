@@ -1,0 +1,31 @@
+name: build-aarch64
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-aarch64:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cross build (aarch64)
+        run: |
+          sudo apt-get update
+          sudo dpkg --add-architecture arm64
+          sudo apt-get install -y gcc-aarch64-linux-gnu pkg-config libsdl2-dev:arm64 libgles2-mesa-dev:arm64
+          rustup target add aarch64-unknown-linux-gnu
+          export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc
+          export PKG_CONFIG_ALLOW_CROSS=1
+          export PKG_CONFIG_PATH=/usr/lib/aarch64-linux-gnu/pkgconfig
+          cargo build --release --target aarch64-unknown-linux-gnu --locked
+          mkdir -p dist
+          strip target/aarch64-unknown-linux-gnu/release/bitchord-shell || true
+          install -Dm755 target/aarch64-unknown-linux-gnu/release/bitchord-shell dist/bitchord-shell
+          cp -a scripts system dist/
+          tar -czf dist/bitchord-shell-aarch64.tar.gz -C dist bitchord-shell scripts system
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bitchord-shell-aarch64
+          path: dist/bitchord-shell-aarch64.tar.gz

@@ -1,5 +1,8 @@
 # BitChord Shell
 
+**GitHub:** https://github.com/derekified/bitchord-shell  
+**Origin:** https://origin.cursor.com/doruk-aydin/tmp-515682d61ebf5f49
+
 **BitChord kiosk shell** for [OrchardLinux](https://github.com/OrchardLinux/archlinuxarm): native **Linux BitChord** ([TeamBitChord/BitChord](https://github.com/TeamBitChord/BitChord), Compose/JVM) as the fullscreen player, plus **iOS 27** chrome for Wi‑Fi, Bluetooth, and Mac→phone sync.
 
 **Not Android / Waydroid / BitChord-PC (Electron).** Player setup: [docs/BITCHORD-NATIVE.md](./docs/BITCHORD-NATIVE.md)
