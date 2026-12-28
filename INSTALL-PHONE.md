@@ -40,45 +40,77 @@ Manual path: Origin → repo → **Settings → CI** → latest green **`build-a
 
 Build for **linuxArm64** on your machine (JDK 17, no Android SDK), or copy an existing `bitchord` binary plus its `lib/` tree if your build is relocatable.
 
+On the phone, use your **home directory** (not `/tmp`) — e.g. `~/bitchord-install`:
+
 ```bash
 file bitchord   # ELF 64-bit ... ARM aarch64
-scp bitchord phone:/tmp/bitchord-native
+scp bitchord phone:~/bitchord-install/bitchord-native
 # If your distribution uses a lib/ directory next to the binary, rsync that too.
 ```
 
 ## 3. Copy shell files to the phone
 
 ```bash
-rsync -av shell-install/ phone:/tmp/bitchord-install/
+# Laptop: shell tree is ~/bitchord-install after fetch-bitchord-shell-install.sh
+rsync -av ~/bitchord-install/ phone:~/bitchord-install/
 ```
 
 ## 4. Install over SSH (phone)
 
 ```bash
 ssh phone
-cd /tmp/bitchord-install
-sudo BITCHORD_SHELL_BIN=/tmp/bitchord-install/bitchord-shell \
-     BITCHORD_NATIVE_BIN=/tmp/bitchord-native \
+cd ~/bitchord-install
+sudo BITCHORD_SHELL_BIN="$HOME/bitchord-install/bitchord-shell" \
+     BITCHORD_NATIVE_BIN="$HOME/bitchord-install/bitchord-native" \
      ./scripts/install-on-phone.sh
 ```
 
 Shell only (testing chrome before player is ready):
 
 ```bash
-sudo BITCHORD_SKIP_PLAYER=1 BITCHORD_SHELL_BIN=/tmp/bitchord-install/bitchord-shell ./scripts/install-on-phone.sh
+cd ~/bitchord-install
+sudo BITCHORD_SKIP_PLAYER=1 BITCHORD_SHELL_BIN="$HOME/bitchord-install/bitchord-shell" \
+     ./scripts/install-on-phone.sh
 ```
 
-Edit `/etc/bitchord/player.env` for your Wayland session (`XDG_RUNTIME_DIR`, `WAYLAND_DISPLAY`), then:
+**Unlock the phone’s graphical session** (Wayland compositor must be running — SSH-only boot will not show UI).
+
+Then restart:
 
 ```bash
-sudo systemctl enable --now bitchord-player.service bitchord-shell.service
+sudo systemctl restart bitchord-player bitchord-shell
+bitchord-doctor
 ```
+
+If UI still fails, set `/etc/bitchord/player.env` to your **console login** (`id -un` on the device, not `bitchord`):
+
+```bash
+BITCHORD_SESSION_USER=yourlogin
+XDG_RUNTIME_DIR=/run/user/$(id -u yourlogin)
+WAYLAND_DISPLAY=wayland-0
+```
+
+Re-copy updated `scripts/` and `system/` from GitHub and re-run install, or install the launch scripts by hand and `sudo systemctl daemon-reload`.
 
 ## Mac music drop
 
 `smb://PHONE/bitchord-inbox` — `sudo smbpasswd -a bitchord` once on the phone.
 
 ## Troubleshooting
+
+### Installed but black screen / services failing
+
+| Cause | What to do |
+|--------|------------|
+| No Wayland session | Log into OrchardLinux on the **device display**, then `sudo systemctl restart bitchord-shell bitchord-player`. |
+| Wrong session user | `grep BITCHORD_SESSION /etc/bitchord/player.env` — must match the user who is logged into the GUI. |
+| No `bitchord` player binary | Shell-only test: `BITCHORD_SKIP_PLAYER=1` install; player is separate ([BITCHORD-NATIVE.md](./docs/BITCHORD-NATIVE.md)). |
+| Old unit files | Pull latest repo; re-run install or copy `bitchord-shell-launch.sh` + update units. |
+
+```bash
+bitchord-doctor
+journalctl -u bitchord-shell -u bitchord-player -n 40 --no-pager
+```
 
 ### `failed to prepare transaction` / `could not find database`
 
