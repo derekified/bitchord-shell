@@ -63,10 +63,21 @@ Or rsync from your laptop:
 rsync -av ~/bitchord-shell/ phone:~/bitchord-shell/
 ```
 
-## 4. Install over SSH (phone)
+## 4. Put the `bitchord-shell` binary in the repo folder
+
+**Git clone does not include the executable** — only source. From the repo root on the phone (user `tablet`, not `sudo`):
 
 ```bash
-ssh phone
+cd ~/bitchord-shell
+chmod +x scripts/ensure-bitchord-shell-binary.sh
+./scripts/ensure-bitchord-shell-binary.sh
+```
+
+That script will extract a local `bitchord-shell-aarch64.tar.gz`, download the [continuous-aarch64 release](https://github.com/derekified/bitchord-shell/releases/tag/continuous-aarch64), or build on-device with `BITCHORD_BUILD_ON_DEVICE=1` (needs `pacman -S rust`).
+
+## 5. Install over SSH (phone)
+
+```bash
 cd ~/bitchord-shell
 sudo BITCHORD_SHELL_BIN="$HOME/bitchord-shell/bitchord-shell" \
      BITCHORD_NATIVE_BIN="$HOME/bitchord-shell/bitchord-native" \
@@ -80,6 +91,10 @@ cd ~/bitchord-shell
 sudo BITCHORD_SKIP_PLAYER=1 BITCHORD_SHELL_BIN="$HOME/bitchord-shell/bitchord-shell" \
      ./scripts/install-on-phone.sh
 ```
+
+### `install: cannot stat '.../bitchord-shell/bitchord-shell'`
+
+You skipped step 4 — run `./scripts/ensure-bitchord-shell-binary.sh` first until `ls -la ~/bitchord-shell/bitchord-shell` shows an executable **aarch64** file.
 
 **Unlock the phone’s graphical session** (Wayland compositor must be running — SSH-only boot will not show UI).
 

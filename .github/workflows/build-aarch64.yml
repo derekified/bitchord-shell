@@ -29,3 +29,14 @@ jobs:
         with:
           name: bitchord-shell-aarch64
           path: dist/bitchord-shell-aarch64.tar.gz
+      - name: Publish continuous aarch64 release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: continuous-aarch64
+          name: Continuous aarch64 tarball
+          prerelease: true
+          make_latest: false
+          files: dist/bitchord-shell-aarch64.tar.gz
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

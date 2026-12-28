@@ -46,16 +46,48 @@ pacman -S --needed --noconfirm \
   jre-openjdk
 
 echo "==> bitchord-shell (chrome)"
+resolve_shell_bin() {
+  local candidates=()
+  if [[ -n "${BITCHORD_SHELL_BIN:-}" ]]; then
+    candidates+=("$BITCHORD_SHELL_BIN")
+  fi
+  candidates+=(
+    "$REPO_ROOT/bitchord-shell"
+    "$REPO_ROOT/dist/bitchord-shell"
+    "$REPO_ROOT/target/release/bitchord-shell"
+  )
+  local c
+  for c in "${candidates[@]}"; do
+    if [[ -n "$c" && -f "$c" && -x "$c" ]]; then
+      printf '%s' "$c"
+      return 0
+    fi
+  done
+  return 1
+}
+
+BIN_SRC="$(resolve_shell_bin || true)"
 if [[ -z "$BIN_SRC" ]]; then
-  if [[ -x "$REPO_ROOT/bitchord-shell" ]]; then
-    BIN_SRC="$REPO_ROOT/bitchord-shell"
-  elif [[ -x "$REPO_ROOT/target/release/bitchord-shell" ]]; then
-    BIN_SRC="$REPO_ROOT/target/release/bitchord-shell"
-  else
-    echo "Set BITCHORD_SHELL_BIN= path to prebuilt bitchord-shell (aarch64)." >&2
-    exit 1
+  ENSURE="$REPO_ROOT/scripts/ensure-bitchord-shell-binary.sh"
+  if [[ -x "$ENSURE" ]]; then
+    echo "    (no bitchord-shell binary — run ensure script as login user)"
+    RUN_USER="${SUDO_USER:-${SESSION_USER:-}}"
+    if [[ -n "$RUN_USER" && "$RUN_USER" != root ]]; then
+      runuser -u "$RUN_USER" -- env BITCHORD_REPO_ROOT="$REPO_ROOT" "$ENSURE" || true
+    else
+      env BITCHORD_REPO_ROOT="$REPO_ROOT" "$ENSURE" || true
+    fi
+    BIN_SRC="$(resolve_shell_bin || true)"
   fi
 fi
+if [[ -z "$BIN_SRC" ]]; then
+  echo "Missing bitchord-shell binary (git clone does not include it)." >&2
+  echo "As user ${SUDO_USER:-tablet}: cd $REPO_ROOT && ./scripts/ensure-bitchord-shell-binary.sh" >&2
+  echo "Then: sudo BITCHORD_SHELL_BIN=\"$REPO_ROOT/bitchord-shell\" ./scripts/install-on-phone.sh" >&2
+  exit 1
+fi
+echo "    using $BIN_SRC"
+file "$BIN_SRC" || true
 if [[ -x /usr/local/bin/bitchord-stop-all.sh ]]; then
   /usr/local/bin/bitchord-stop-all.sh || true
 elif [[ -x "$REPO_ROOT/scripts/bitchord-stop-all.sh" ]]; then
@@ -84,6 +116,7 @@ install -Dm755 "$REPO_ROOT/scripts/bitchord-wayland-env.sh" /usr/local/bin/bitch
 install -Dm755 "$REPO_ROOT/scripts/bitchord-shell-launch.sh" /usr/local/bin/bitchord-shell-launch.sh
 install -Dm755 "$REPO_ROOT/scripts/bitchord-launch-native.sh" /usr/local/bin/bitchord-launch-native.sh
 install -Dm755 "$REPO_ROOT/scripts/bitchord-doctor.sh" /usr/local/bin/bitchord-doctor
+install -Dm755 "$REPO_ROOT/scripts/ensure-bitchord-shell-binary.sh" /usr/local/bin/ensure-bitchord-shell-binary
 install -Dm755 "$REPO_ROOT/scripts/bitchord-stop-all.sh" /usr/local/bin/bitchord-stop-all.sh
 install -Dm755 "$REPO_ROOT/scripts/bitchord-force-start.sh" /usr/local/bin/bitchord-force-start.sh
 install -Dm755 "$REPO_ROOT/scripts/extract-deb-icons.sh" /usr/local/bin/bitchord-extract-deb-icons.sh
