@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
-# Make BitChord the phone shell on login (Omarchy/Omamobile).
-# Installs ~/.local/bin/omarchy-launch-shell stub + user systemd unit.
-# Run as GUI user (tablet), not root.
+# Make BitChord the phone shell on login (Omarchy/Omamobile). Safe over SSH.
 set -euo pipefail
 
 if [[ "$(id -u)" -eq 0 ]]; then
@@ -10,6 +8,9 @@ if [[ "$(id -u)" -eq 0 ]]; then
 fi
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=bitchord-user-session.sh
+source "$SCRIPT_DIR/bitchord-user-session.sh"
+
 STUB_SRC="$SCRIPT_DIR/omarchy-launch-shell-stub"
 [[ -f "$STUB_SRC" ]] || STUB_SRC=/usr/local/bin/omarchy-launch-shell-stub
 
@@ -35,16 +36,35 @@ RestartSec=2
 WantedBy=graphical-session.target
 UNIT
 
-systemctl --user daemon-reload
-systemctl --user enable bitchord-shell-user.service
+bitchord_user_unit_enable_offline bitchord-shell-user.service graphical-session.target
 
-# Mark so re-runs are idempotent
+if bitchord_user_systemctl daemon-reload && bitchord_user_systemctl enable bitchord-shell-user.service; then
+  echo "Registered bitchord-shell-user.service with your user systemd."
+else
+  echo "Installed login hook offline (no D-Bus in this shell — normal over SSH)."
+fi
+
 mkdir -p "$HOME/.local/state/bitchord"
 date >"$HOME/.local/state/bitchord/omarchy-replaced"
 
-echo "Installed:"
-echo "  $HOME/.local/bin/omarchy-launch-shell  → BitChord launcher stub"
-echo "  bitchord-shell-user.service (user)    → enabled at graphical-session"
 echo
-echo "Log out and back in (or reboot). Omarchy autostart will launch BitChord instead of Quickshell."
-echo "To undo: rm ~/.local/bin/omarchy-launch-shell && systemctl --user disable --now bitchord-shell-user.service"
+echo "Installed:"
+echo "  $HOME/.local/bin/omarchy-launch-shell"
+echo "  ~/.config/systemd/user/graphical-session.target.wants/bitchord-shell-user.service"
+echo
+echo "Log out and back in on the phone (or reboot) so Hyprland runs the stub."
+
+if bitchord_graphical_session_active; then
+  if bitchord_user_systemctl start bitchord-shell-user.service; then
+    echo "Started bitchord-shell-user.service."
+  else
+  echo "Could not start user unit from this shell."
+  bitchord_print_user_systemctl_hint
+  fi
+else
+  echo "No Wayland session visible from here — start BitChord after you unlock the display."
+fi
+
+echo
+echo "Undo: rm ~/.local/bin/omarchy-launch-shell"
+echo "      rm ~/.config/systemd/user/graphical-session.target.wants/bitchord-shell-user.service"

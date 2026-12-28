@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Helpers for systemctl --user from SSH (set bus + runtime dir for the GUI login).
+# Helpers for systemctl --user from SSH (session bus or logind machine).
 
 bitchord_session_user() {
   local u="${BITCHORD_SESSION_USER:-${SUDO_USER:-$(id -un)}}"
@@ -15,7 +15,6 @@ bitchord_session_uid() {
   id -u "$u" 2>/dev/null || true
 }
 
-# Export XDG_RUNTIME_DIR / DBUS for systemctl --user. Returns 0 if user bus exists.
 bitchord_export_user_bus() {
   local u uid
   u="$(bitchord_session_user)"
@@ -26,18 +25,33 @@ bitchord_export_user_bus() {
     export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
     return 0
   fi
+  unset DBUS_SESSION_BUS_ADDRESS 2>/dev/null || true
   return 1
 }
 
+# Run systemctl --user: local session bus, else logind machine (works over SSH).
 bitchord_user_systemctl() {
+  local u quiet=1
+  u="$(bitchord_session_user)"
+  [[ -n "$u" ]] || return 1
+  [[ "${BITCHORD_VERBOSE:-}" == "1" ]] && quiet=0
+
+  run_sc() {
+    if (( quiet )); then
+      systemctl "$@" >/dev/null 2>&1
+    else
+      systemctl "$@"
+    fi
+  }
+
   if bitchord_export_user_bus; then
-    systemctl --user "$@"
-    return $?
+    run_sc --user "$@" && return 0
   fi
+
+  run_sc --user -M "${u}@.host" "$@" && return 0
   return 1
 }
 
-# Enable a user unit without a live D-Bus session (works over SSH).
 bitchord_user_unit_enable_offline() {
   local unit="$1"
   local target="${2:-graphical-session.target}"
@@ -54,4 +68,20 @@ bitchord_graphical_session_active() {
     [[ -S "$d" ]] && return 0
   done
   return 1
+}
+
+bitchord_print_user_systemctl_hint() {
+  local u
+  u="$(bitchord_session_user)"
+  cat <<EOF
+To control the user service from SSH while the phone UI is unlocked:
+
+  export XDG_RUNTIME_DIR=/run/user/$(bitchord_session_uid)
+  export DBUS_SESSION_BUS_ADDRESS=unix:path=\$XDG_RUNTIME_DIR/bus
+  systemctl --user start bitchord-shell-user.service
+
+Or:
+
+  systemctl --user -M ${u}@.host start bitchord-shell-user.service
+EOF
 }
