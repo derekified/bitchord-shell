@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ENV_FILE=/etc/bitchord/player.env
+[[ -f "$ENV_FILE" ]] && set -a && # shellcheck source=/etc/bitchord/player.env
+  source "$ENV_FILE" && set +a
+
+# shellcheck source=bitchord-wayland-env.sh
+source /usr/local/bin/bitchord-wayland-env.sh
+
+SESSION_USER="${BITCHORD_SESSION_USER:-}"
+if [[ -z "$SESSION_USER" ]]; then
+  SESSION_USER="$(getent passwd | awk -F: '$3 >= 1000 && $3 < 65534 { print $1; exit }')"
+fi
+if [[ -z "$SESSION_USER" ]]; then
+  echo "bitchord-shell-launch: set BITCHORD_SESSION_USER in $ENV_FILE (your phone login name)." >&2
+  exit 1
+fi
+
+export SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-wayland}"
+export SDL_VIDEO_FULLSCREEN="${SDL_VIDEO_FULLSCREEN:-1}"
+export BITCHORD_STATUS_ICONS="${BITCHORD_STATUS_ICONS:-/usr/share/bitchord-shell/status-icons}"
+
+wait_for_wayland() {
+  local i
+  for i in $(seq 1 90); do
+    # shellcheck source=bitchord-wayland-env.sh
+    source /usr/local/bin/bitchord-wayland-env.sh
+    [[ -n "${XDG_RUNTIME_DIR:-}" && -n "${WAYLAND_DISPLAY:-}" && -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]] && return 0
+    sleep 2
+  done
+  echo "bitchord-shell-launch: no Wayland socket (is the compositor / Orchard session running?)." >&2
+  echo "  log in on the device, or set WAYLAND_DISPLAY and XDG_RUNTIME_DIR in $ENV_FILE" >&2
+  return 1
+}
+
+wait_for_wayland
+
+RUN_AS=(runuser -u "$SESSION_USER" --)
+if [[ "$(id -un)" == "$SESSION_USER" ]]; then
+  RUN_AS=()
+fi
+
+exec "${RUN_AS[@]}" env \
+  SDL_VIDEODRIVER="$SDL_VIDEODRIVER" \
+  SDL_VIDEO_FULLSCREEN="$SDL_VIDEO_FULLSCREEN" \
+  BITCHORD_STATUS_ICONS="$BITCHORD_STATUS_ICONS" \
+  XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-}" \
+  WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-}" \
+  /usr/bin/bitchord-shell "$@"

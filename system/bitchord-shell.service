@@ -1,15 +1,14 @@
 [Unit]
 Description=BitChord OS shell chrome (status bar + settings)
-After=bitchord-player.service graphical.target
-Wants=bitchord-player.service
+After=graphical.target network.target
+Wants=network.target
 
 [Service]
 Type=simple
-Environment=SDL_VIDEODRIVER=wayland
-Environment=SDL_VIDEO_FULLSCREEN=1
-Environment=BITCHORD_STATUS_ICONS=/usr/share/bitchord-shell/status-icons
-ExecStart=/usr/bin/bitchord-shell
+EnvironmentFile=-/etc/bitchord/player.env
+ExecStart=/usr/local/bin/bitchord-shell-launch.sh
 Restart=on-failure
+RestartSec=3
 
 [Install]
 WantedBy=multi-user.target
