@@ -16,7 +16,8 @@ const jobs: Record<string, JobSpec> = {
     name: "Build phone tarball (aarch64)",
     inputs: buildInputs,
     timeout: "45m",
-    capabilities: ["docker"],
+    image: "docker:27.4.0-dind",
+    platform: { capabilities: ["docker"] },
     egress: {
       allow: [
         "static.crates.io",
@@ -26,10 +27,14 @@ const jobs: Record<string, JobSpec> = {
         "registry-1.docker.io",
         "auth.docker.io",
         "production.cloudflare.docker.com",
+        "dl-cdn.alpinelinux.org",
+        "apk.cgr.dev",
       ],
     },
     outputs: { dist: ["dist/bitchord-shell-aarch64.tar.gz"] },
     steps: [
+      "docker info",
+      "apk add --no-cache curl bash gcc musl-dev perl make",
       "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable",
       'export PATH="$HOME/.cargo/bin:$PATH"',
       "rustup target add aarch64-unknown-linux-gnu",

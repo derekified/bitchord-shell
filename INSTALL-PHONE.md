@@ -13,11 +13,28 @@ How to build/install native BitChord: **[docs/BITCHORD-NATIVE.md](./docs/BITCHOR
 
 ## 1. Download shell tarball (laptop)
 
-Origin → repo → **Settings → CI** → job **`build-aarch64`** → download `dist/bitchord-shell-aarch64.tar.gz`
+**Automated extract** (after you have the `.tar.gz` from CI or a local build):
 
 ```bash
-mkdir shell-install && tar -xzf bitchord-shell-aarch64.tar.gz -C shell-install
+./scripts/fetch-bitchord-shell-install.sh --tarball ~/Downloads/bitchord-shell-aarch64.tar.gz
+# → ~/bitchord-install/  (bitchord-shell, scripts/, system/)
 ```
+
+**Wait for green CI on `main`**, then download from the job page it prints (Origin has no public API for job-output bytes yet):
+
+```bash
+origin auth login   # once on your laptop
+./scripts/fetch-bitchord-shell-install.sh --wait-ci
+# then --tarball … as above
+```
+
+**Build on your laptop** (same recipe as Origin CI; requires Docker):
+
+```bash
+./scripts/fetch-bitchord-shell-install.sh --build
+```
+
+Manual path: Origin → repo → **Settings → CI** → latest green **`build-aarch64`** → download `dist/bitchord-shell-aarch64.tar.gz`, then `--tarball` as above.
 
 ## 2. Get native `bitchord` (laptop → phone)
 
