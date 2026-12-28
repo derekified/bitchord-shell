@@ -39,7 +39,7 @@ fn run() -> Result<(), String> {
     gl_attr.set_context_profile(GLProfile::GLES);
     gl_attr.set_context_version(3, 0);
 
-    let base = video.window("BitChord Shell", (W * scale) as u32, (H * scale) as u32);
+    let mut base = video.window("BitChord Shell", (W * scale) as u32, (H * scale) as u32);
     let mut window = if want_fullscreen_window() {
         base.opengl().fullscreen_desktop().build()
     } else {
