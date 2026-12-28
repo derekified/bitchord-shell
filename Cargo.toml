@@ -1,15 +1,21 @@
 [package]
-name = "orchard-glass"
-version = "0.1.0"
+name = "bitchord-shell"
+version = "0.2.0"
 edition = "2021"
-description = "iOS 27 Liquid Glass shell prototype for Arch Linux ARM (OrchardLinux / iPhone 6 class hardware)"
+description = "BitChord kiosk shell for Arch Linux ARM — iOS 27 settings chrome, status bar, NM/BlueZ bridges"
 license = "MIT"
 readme = "README.md"
+default-run = "bitchord-shell"
+
+[[bin]]
+name = "bitchord-shell"
+path = "src/main.rs"
 
 [dependencies]
 bytemuck = { version = "1", features = ["derive"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 glow = "0.16"
+image = { version = "0.24", default-features = false, features = ["png"] }
 sdl2 = { version = "0.38" }
 
 [profile.release]

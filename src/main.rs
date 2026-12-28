@@ -1,9 +1,10 @@
 mod app;
 mod gesture;
+mod ios27;
 mod layout;
 mod render;
 mod shell;
-mod spring;
+mod system;
 mod text;
 
 use app::App;
@@ -17,12 +18,15 @@ use std::time::Instant;
 
 fn main() {
     if let Err(e) = run() {
-        eprintln!("orchard-glass error: {e}");
+        eprintln!("bitchord-shell error: {e}");
         std::process::exit(1);
     }
 }
 
 fn run() -> Result<(), String> {
+    if std::env::args().any(|a| a == "--sync-indexer") {
+        return run_sync_indexer();
+    }
     let scale = parse_scale();
     let sdl = sdl2::init().map_err(|e| e.to_string())?;
     let video = sdl.video().map_err(|e| e.to_string())?;
@@ -32,7 +36,7 @@ fn run() -> Result<(), String> {
     gl_attr.set_context_version(3, 0);
 
     let window = video
-        .window("Orchard Glass", (W * scale) as u32, (H * scale) as u32)
+        .window("BitChord Shell", (W * scale) as u32, (H * scale) as u32)
         .position_centered()
         .resizable()
         .opengl()
@@ -63,15 +67,8 @@ fn run() -> Result<(), String> {
             match event {
                 Event::Quit { .. } => running = false,
                 Event::KeyDown { keycode: Some(Keycode::Escape), .. } => running = false,
-                Event::KeyDown { keycode: Some(Keycode::L), .. } => {
-                    app.mode = app::ShellMode::Lock;
-                    app.locked = true;
-                }
-                Event::KeyDown { keycode: Some(Keycode::Right), .. } => {
-                    app.cc_spring.set_target(1.0);
-                }
-                Event::KeyDown { keycode: Some(Keycode::Left), .. } => {
-                    app.cc_spring.set_target(0.0);
+                Event::KeyDown { keycode: Some(Keycode::S), .. } => {
+                    app.mode = app::ShellMode::SettingsMenu;
                 }
                 Event::MouseButtonDown { x, y, .. } => {
                     let (sx, sy) = to_logical(x as f32, y as f32, scale);
@@ -131,4 +128,26 @@ fn to_logical(x: f32, y: f32, scale: f32) -> (f32, f32) {
 fn shader_dir() -> PathBuf {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     manifest.join("shaders")
+}
+
+fn run_sync_indexer() -> Result<(), String> {
+    use crate::system::sync::{inbox_paths, promote_inbox_once};
+    use std::thread;
+    use std::time::Duration;
+    let interval = std::env::var("BITCHORD_SYNC_INTERVAL_SECS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(3u64);
+    let (inbox, library) = inbox_paths();
+  eprintln!(
+        "bitchord-shell --sync-indexer: {} → {}",
+        inbox.display(),
+        library.display()
+    );
+    loop {
+        if let Err(e) = promote_inbox_once() {
+            eprintln!("sync error: {e}");
+        }
+        thread::sleep(Duration::from_secs(interval));
+    }
 }

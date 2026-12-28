@@ -74,6 +74,10 @@ impl TouchTracker {
         self.start_x > W * 0.65 && self.start_y < 80.0
     }
 
+    pub fn in_top_hotzone(&self) -> bool {
+        self.start_y < 72.0
+    }
+
     pub fn near_home_indicator(&self) -> bool {
         self.start_y > H - 120.0
     }

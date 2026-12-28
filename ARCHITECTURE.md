@@ -1,109 +1,129 @@
-# Orchard Glass — Architecture
+# BitChord Shell — Architecture
 
-Native iOS 27 **Liquid Glass** shell prototype for **OrchardLinux** on **iPhone 6** class hardware (Apple A8, 1 GB RAM, PowerVR GX6450, **750×1334** @2×).
+Single-purpose **OrchardLinux** (Arch Linux ARM) mobile shell: the device boots into **unmodified BitChord** (`com.music.bitchord`) as the only UI, with a thin native **iOS 27 Liquid Glass** chrome layer for status bar, Wi‑Fi, Bluetooth, and Mac→phone music sync.
 
-## Goals
-
-- SpringBoard, Lock Screen, Control Center, and Dock — **no real apps** (placeholder tiles + stub launch animation only).
-- **&lt; 150–200 MB RSS** at runtime via pre-baked textures, quarter-resolution blur, and a single GLES context.
-- **Wayland-first** display path on device; SDL2 abstracts KMS/DRM + compositor vs desktop preview.
-
-## Rendering stack
-
-| Layer | Choice | Rationale |
-|-------|--------|-----------|
-| Language | **Rust** | Memory safety, small static binary, cross-compile to `aarch64-unknown-linux-gnu`. |
-| Window / input | **SDL2** (`wayland`, `x11`) | Same code on Arch ARM (OrchardLinux) and dev machines; maps touch → finger gestures. |
-| GPU | **OpenGL ES 3.0** via `glow` | Supported on PowerVR GX6450; no Vulkan/WebGPU requirement on A8/Linux. |
-| Text | **fontdue** | Bitmap glyphs uploaded once; time string updated ~1 Hz. |
-| Images | **image** (PNG) | Wallpapers + baked icon/glyph atlases. |
-
-### Frame pipeline
-
-1. **Wallpaper** — full-res RGBA8 (procedural gradient or `assets/wallpaper.png`).
-2. **Quarter FBO** (`187×334`) — downsample wallpaper once per frame (cheap `GL_LINEAR`).
-3. **Separable blur** — horizontal + vertical on quarter buffer (9-tap Gaussian). **No full-screen multi-pass blur on every icon.**
-4. **UI composite** — fullscreen quad + rounded-rect instances:
-   - Sample blurred backdrop with UV offset (**refraction**).
-   - Edge distance → **specular rim** (IconKit `look.json` edge bands scaled to icon size).
-   - `u_glass_alpha` blends frost/tint (**transparency slider** / presets).
-   - Optional **contrast flip** on sampled backdrop (Liquid Glass UI docs).
-5. **Overlays** — Lock / Control Center / app stub use the same glass shader with higher blur mix.
-
-**Icon appearances** (IconKit): uniforms map to Default / Dark / Clear / Tinted — rim strength, veil, and tint from `vendor/IconKit/look.json` (scaled; not running Metal/WebGPU compute).
-
-## Compositor / display backend
-
-### On iPhone 6 (OrchardLinux)
-
-1. **Preferred:** session under **wlroots**-based compositor (e.g. Sway, River) or a minimal orchardshell; `orchard-glass` runs fullscreen `SDL_VIDEO_DRIVER=wayland`.
-2. **Fallback:** **KMS/DRM** direct mode — SDL `SDL_VIDEODRIVER=kmsdrm` when no compositor (single-client shell).
-3. **Input:** libinput via SDL touch / mouse; gestures implemented in-shell (not compositor).
-
-### Desktop preview (Linux / macOS)
-
-- `SDL_VIDEODRIVER=x11` or `cocoa`; window **750×1334** or scaled (`--scale 2`).
-- GLES 3 context via Mesa **Zink** / ANGLE if needed; same binary as ARM with different drivers.
-
-## Memory budget (target)
-
-| Component | Budget |
-|-----------|--------|
-| Binary + Rust runtime | ~8–15 MB |
-| Wallpaper RGBA8 | 750×1334×4 ≈ **4 MB** |
-| Quarter color + blur temp | 2 × 187×334×4 ≈ **0.5 MB** |
-| Icon/glyph atlas | **&lt; 4 MB** (64² icons, baked) |
-| Font atlas | **&lt; 2 MB** |
-| SDL + GL driver overhead | **40–80 MB** (varies) |
-| **Total target** | **120–180 MB** typical |
-
-No Electron, no embedded browser, no runtime shader compilation every frame (programs linked at start).
-
-## Reference repos — use / adaptation
-
-| Repo | Role in Orchard Glass |
-|------|------------------------|
-| **[IconKit](https://github.com/jhao941/IconKit)** | Visual spec: `look.json` edge/rim/blur constants; appearance modes. GLES fragment shader approximates layered glass; full WGSL/Metal pipeline is **not** ported — icons are **pre-baked** quarter-res glass tiles at init for GX6450. |
-| **[SFSymbols](https://github.com/Rspoon3/SFSymbols)** | Symbol **names** and metadata for status bar, dock, Control Center. Actual glyphs: `scripts/bake-glyphs.py` draws SF-style paths (or export from Apple toolchain where licensed); runtime loads `assets/glyphs.png`. |
-| **[Liquid Glass UI docs](https://liquidglass.onemorethink.dev/docs)** | Shader behaviour: rim bend, transparency, springs only while animating. Implemented in `shaders/glass.frag` + `src/spring.rs`. |
-| **[iplnchr](https://github.com/wyzuk/iplnchr)** | **UX/gesture map only** (browser simulator): home swipe, CC from top-right, lock/unlock, page dots — adapted in `src/gesture.rs` / `src/shell/*.rs`. No web stack reused. |
-| **[OrchardLinux archlinuxarm](https://github.com/OrchardLinux/archlinuxarm)** | Target rootfs: `sdl2`, `mesa` ( GLES ), `wayland`, `libinput`. PKGBUILD / cross notes in `README.md`. |
-
-## Directory layout
-
-```
-orchard-glass/
-  ARCHITECTURE.md          # this file
-  README.md                # build & run
-  Cargo.toml
-  shaders/                 # GLES 3.0 sources
-  assets/                  # wallpaper, atlases (generated optional)
-  scripts/                 # vendor fetch, glyph bake, cross-build
-  src/
-    main.rs                # SDL loop
-    app.rs                 # state machine
-    layout.rs              # 750×1334 safe areas
-    spring.rs              # damped springs
-    gesture.rs             # touch → shell actions
-    render/                # GL, blur, glass, icons
-    shell/                 # status, home, dock, lock, control center, stub
-```
-
-## Shell state machine
+## Stack overview
 
 ```mermaid
-stateDiagram-v2
-  [*] --> Lock
-  Lock --> Home: swipe up / unlock
-  Home --> AppStub: tap icon
-  AppStub --> Home: stub close / home gesture
-  Home --> ControlCenter: pull down top-right
-  ControlCenter --> Home: dismiss
-  Lock --> ControlCenter: pull down (optional shade)
+flowchart TB
+  subgraph hw [iPhone class hardware]
+    KMS[KMS / DRM]
+    WL[Wayland compositor]
+    SND[ALSA / PipeWire]
+  end
+
+  subgraph android [Android userspace via Waydroid]
+    BC[BitChord APK — UI untouched]
+  end
+
+  subgraph linux [Arch Linux ARM userspace]
+    SH[bitchord-shell — GLES + SDL2]
+    NM[NetworkManager / nmcli]
+    BZ[BlueZ / bluetoothctl]
+    SMB[Samba inbox share]
+    SYNC[bitchord-shell --sync-indexer]
+  end
+
+  KMS --> WL
+  WL --> BC
+  WL --> SH
+  SH --> NM
+  SH --> BZ
+  SMB --> SYNC
+  SYNC --> BC
+  BC --> SND
+  BZ --> SND
 ```
 
-## Future (out of scope)
+| Layer | Component | Role |
+|-------|-----------|------|
+| Music UI | [BitChord](https://github.com/TeamBitChord/BitChord) | Fullscreen Compose app; **no fork or layout changes**. Point local library at `/var/lib/bitchord/Music/Library`. |
+| Shell chrome | `bitchord-shell` (this repo) | Status bar (`.deb` PNGs when provided), settings views styled with [ios27-design-system](https://github.com/seunghan91/ios27-design-system) + [Liquid Glass](https://liquidglass.onemorethink.dev/docs) presets, quarter-res GLES blur for nav pills. |
+| Display | SDL2 `wayland` / `kmsdrm` | Fullscreen shell client; on device, transparent/player mode leaves the framebuffer under the status strip to Waydroid. |
+| Network | NetworkManager (`nmcli`) | Wi‑Fi radio, scan list, association — **no mocked SSIDs**. |
+| Audio BT | BlueZ (`bluetoothctl`) | Power, discovery, pair/connect for headphones/speakers. |
+| Mac sync | Samba + inbox watcher | macOS drops audio into `smb://phone/bitchord-inbox`; indexer moves files into library and bumps `.library-generation` for BitChord local scan. |
 
-- Real apps, Spotlight, notification payloads.
-- IconKit compute stack on Vulkan when A8 drivers allow.
-- wlroots shell plugin embedding (current build is standalone client).
+## Hosting BitChord without UI changes
+
+BitChord ships as an **Android** application. On OrchardLinux the supported host is **Waydroid**:
+
+1. Install BitChord APK (`com.music.bitchord`) into the Waydroid image.
+2. `scripts/bitchord-launch-waydroid.sh` starts the app fullscreen (`system/bitchord-waydroid.service`).
+3. `bitchord-shell` runs above (or beside) the session via Wayland (`system/bitchord-shell.service`), drawing only chrome until the user opens Settings.
+
+There is **no SpringBoard, dock, or app grid**. Boot target is `bitchord-waydroid.service` + `bitchord-shell.service`.
+
+Desktop preview: set `BITCHORD_SHELL_PREVIEW=1` to show a placeholder caption where the Android surface would be.
+
+## Status bar assets (`.deb` theme)
+
+iOS 27 **Solid Glass** (or similar) `.deb` packages ship PNG status icons. Extract with:
+
+```bash
+./scripts/extract-deb-icons.sh /path/to/theme.deb ./assets/status-icons
+export BITCHORD_STATUS_ICONS=$PWD/assets/status-icons
+```
+
+`bitchord-shell` loads `wifi.png`, `cellular.png`, and `battery.png` into the glyph atlas at startup. Until a `.deb` is supplied, procedural glyphs are used.
+
+[SFSymbols](https://github.com/Rspoon3/SFSymbols) names inform settings chrome; settings Wi‑Fi / Bluetooth tiles use baked glyphs or theme PNGs where present.
+
+## Settings UI
+
+Only **Wi‑Fi** and **Bluetooth** full-screen settings (plus a small root menu) are implemented:
+
+- Typography, spacing, grouped background `#F2F2F7`, card radius 32px, green `#34C759` toggles, and link blue `#007AFF` align with ios27 tokens in `assets/ios27-colors.json` / `src/ios27.rs`.
+- Nav back / Edit pills use Liquid Glass–style blurred panels (`src/render/renderer.rs`, `shaders/glass.frag`).
+- Lists reflect live `nmcli` / `bluetoothctl` output; errors surface when tools are missing (development VMs without NM).
+
+**Enter settings:** tap the status bar or swipe down from the top edge while in player mode. **Back:** glass chevron or swipe up.
+
+## Music sync (Mac → phone)
+
+| Path | Purpose |
+|------|---------|
+| `/var/lib/bitchord/Music/Inbox` | SMB export (`system/samba-inbox.conf.snippet`) — Mac mounts and copies files here. |
+| `/var/lib/bitchord/Music/Library` | BitChord local library root in app settings. |
+| `/var/lib/bitchord/.library-generation` | Monotonic counter written when new files land; hook or periodic scan in BitChord local library. |
+
+`bitchord-shell --sync-indexer` runs a lightweight loop (`system/bitchord-sync.service`) promoting completed audio files from Inbox → Library.
+
+### macOS mount example
+
+```bash
+open "smb://bitchord@phone.local/bitchord-inbox"
+# Copy .flac/.m4a/.mp3 into the share; tracks appear after indexer + BitChord library rescan.
+```
+
+## Memory and performance
+
+Same constraints as the original GLES shell: single GLES 3.0 context, quarter-resolution blur, bitmap text via `fontdue`, target **~120–180 MB** RSS alongside Waydroid (BitChord dominates total memory).
+
+## Repository layout
+
+```
+bitchord-shell/
+  ARCHITECTURE.md
+  README.md
+  assets/                 # ios27 token JSON, optional status-icons/
+  shaders/
+  scripts/                # extract-deb-icons, waydroid launch, cross-build
+  system/                 # systemd + samba snippet
+  src/
+    main.rs               # SDL loop + --sync-indexer
+    app.rs                # Player / Settings state machine
+    system/               # nm, bluez, sync
+    shell/                # status, settings-*, player passthrough
+    render/               # GLES glass + rounded solids
+```
+
+## Reference projects
+
+| Repo | Use |
+|------|-----|
+| [OrchardLinux/archlinuxarm](https://github.com/OrchardLinux/archlinuxarm) | Target rootfs, kernel, drivers |
+| [TeamBitChord/BitChord](https://github.com/TeamBitChord/BitChord) | Unmodified music UI |
+| [seunghan91/ios27-design-system](https://github.com/seunghan91/ios27-design-system) | Tokens for settings chrome only |
+| [liquidglass.onemorethink.dev](https://liquidglass.onemorethink.dev/docs) | Blur/rim/specular behaviour |
+| [Rspoon3/SFSymbols](https://github.com/Rspoon3/SFSymbols) | Symbol naming / metadata |

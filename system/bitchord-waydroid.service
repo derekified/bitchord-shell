@@ -1,0 +1,13 @@
+[Unit]
+Description=BitChord fullscreen (Waydroid)
+After=waydroid-container.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Environment=WAYDROID_APP=com.music.bitchord
+ExecStart=/usr/local/bin/bitchord-launch-waydroid.sh
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

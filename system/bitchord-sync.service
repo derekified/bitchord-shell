@@ -1,0 +1,13 @@
+[Unit]
+Description=Promote Mac-dropped audio from SMB inbox into BitChord library
+After=network-online.target
+
+[Service]
+Type=simple
+Environment=BITCHORD_SYNC_INBOX=/var/lib/bitchord/Music/Inbox
+Environment=BITCHORD_SYNC_LIBRARY=/var/lib/bitchord/Music/Library
+ExecStart=/usr/bin/bitchord-shell --sync-indexer
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

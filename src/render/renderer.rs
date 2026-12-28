@@ -15,6 +15,7 @@ pub struct Renderer {
     prog_blur: glow::Program,
     prog_glass: glow::Program,
     prog_solid: glow::Program,
+    prog_rounded: glow::Program,
     prog_tex: glow::Program,
     wall_tex: glow::Texture,
     quarter_tex: glow::Texture,
@@ -52,6 +53,8 @@ impl Renderer {
         let prog_blur = load_shader_pair(&gl, &shader_root.join("fullscreen.vert"), &shader_root.join("blur.frag"))?;
         let prog_glass = load_shader_pair(&gl, &shader_root.join("fullscreen.vert"), &shader_root.join("glass.frag"))?;
         let prog_solid = load_shader_pair(&gl, &shader_root.join("fullscreen.vert"), &shader_root.join("solid.frag"))?;
+        let prog_rounded =
+            load_shader_pair(&gl, &shader_root.join("fullscreen.vert"), &shader_root.join("rounded.frag"))?;
         let prog_tex = prog_wall;
 
         let wall_bytes = generate_wallpaper();
@@ -60,8 +63,11 @@ impl Renderer {
         let blur_tex = empty_tex(&gl, qw, qh)?;
         let quarter_fbo = fbo_with_tex(&gl, quarter_tex)?;
         let blur_fbo = fbo_with_tex(&gl, blur_tex)?;
-        let glyph_bytes = bake_glyphs_atlas();
-        let glyph_tex = upload_rgba(&gl, 256, 64, &glyph_bytes)?;
+        let mut glyph_bytes = bake_glyphs_atlas();
+        if let Ok(dir) = std::env::var("BITCHORD_STATUS_ICONS") {
+            load_deb_status_icons(&dir, &mut glyph_bytes);
+        }
+        let glyph_tex = upload_rgba(&gl, 320, 64, &glyph_bytes)?;
         let icon_bytes = bake_icon_atlas();
         let icon_tex = upload_rgba(&gl, 512, 512, &icon_bytes)?;
 
@@ -76,6 +82,7 @@ impl Renderer {
             prog_blur,
             prog_glass,
             prog_solid,
+            prog_rounded,
             prog_tex,
             wall_tex,
             quarter_tex,
@@ -107,6 +114,32 @@ impl Renderer {
     pub fn draw_text_centered(&self, cx: f32, y: f32, text: &str, size: f32) {
         let w = self.text.borrow().measure(text, size);
         self.draw_text_left(cx - w * 0.5, y, text, size);
+    }
+
+    pub fn text_width(&self, text: &str, size: f32) -> f32 {
+        self.text.borrow().measure(text, size)
+    }
+
+    pub fn draw_solid_rounded(&self, x: f32, y: f32, w: f32, h: f32, corner: f32, color: [f32; 4]) {
+        let gl = &self.gl;
+        unsafe {
+            gl.use_program(Some(self.prog_rounded));
+            set_screen_panel(gl, self.prog_rounded, [0.0, 0.0, W, H], [x, y, w, h]);
+            set_uniform_f1(gl, self.prog_rounded, "u_corner", corner);
+            set_uniform_f4(gl, self.prog_rounded, "u_color", color);
+            self.draw_fullscreen();
+        }
+    }
+
+    pub fn draw_spinner(&self, x: f32, y: f32, size: f32) {
+        let t = chrono::Local::now().timestamp_subsec_millis() as f32 * 0.012;
+        for i in 0..8 {
+            let a = t + i as f32 * std::f32::consts::FRAC_PI_4;
+            let alpha = 0.15 + 0.85 * (1.0 - i as f32 / 8.0);
+            let cx = x + size * 0.5 + a.cos() * size * 0.35;
+            let cy = y + size * 0.5 + a.sin() * size * 0.35;
+            self.draw_solid_rounded(cx - 2.0, cy - 2.0, 4.0, 4.0, 2.0, [0.5, 0.5, 0.55, alpha]);
+        }
     }
 
     fn draw_fullscreen(&self) {
@@ -216,8 +249,9 @@ impl Renderer {
     }
 
     pub fn draw_glyph(&self, glyph_index: usize, x: f32, y: f32, size: f32, alpha: f32) {
-        let u0 = (glyph_index as f32 * 64.0) / 256.0;
-        let u1 = u0 + 64.0 / 256.0;
+        let atlas_w = 320.0_f32;
+        let u0 = (glyph_index as f32 * 64.0) / atlas_w;
+        let u1 = u0 + 64.0 / atlas_w;
         self.draw_texture_region(
             self.glyph_tex,
             x,
@@ -410,13 +444,14 @@ fn generate_wallpaper() -> Vec<u8> {
 }
 
 fn bake_glyphs_atlas() -> Vec<u8> {
-    let w = 256usize;
+    let w = 320usize;
     let h = 64usize;
     let mut buf = vec![0u8; w * h * 4];
     draw_wifi(&mut buf, w, h, 0);
     draw_cell(&mut buf, w, h, 1);
     draw_battery(&mut buf, w, h, 2);
     draw_lock(&mut buf, w, h, 3);
+    draw_bluetooth_glyph(&mut buf, w, h, 4);
     buf
 }
 
@@ -487,6 +522,18 @@ fn draw_lock(buf: &mut [u8], atlas_w: usize, _h: usize, slot: usize) {
     fill_rect(buf, atlas_w, ox, 32, 24, 18);
 }
 
+fn draw_bluetooth_glyph(buf: &mut [u8], atlas_w: usize, _h: usize, slot: usize) {
+    let ox = slot * 64 + 32;
+    for i in 0..12 {
+        let t = i as f32 / 12.0;
+        let y = 16 + (t * 32.0) as usize;
+        let w = 4 + (i % 3);
+        fill_rect(buf, atlas_w, ox - 6, y, w, 2);
+        fill_rect(buf, atlas_w, ox + 2, y, w, 2);
+    }
+    fill_rect(buf, atlas_w, ox - 1, 18, 2, 28);
+}
+
 fn fill_rect(buf: &mut [u8], w: usize, x: usize, y: usize, rw: usize, rh: usize) {
     for yy in y..y + rh {
         for xx in x..x + rw {
@@ -527,6 +574,40 @@ fn stroke_arc(buf: &mut [u8], w: usize, _h: usize, cx: usize, cy: usize, radius:
         put(buf, w, x as usize, y as usize, 255, 255, 255, 255);
         put(buf, w, x as usize + 1, y as usize, 255, 255, 255, 255);
     }
+}
+
+fn load_deb_status_icons(dir: &str, atlas: &mut [u8]) {
+    let map = [
+        ("wifi", 0usize),
+        ("cellular", 1),
+        ("battery", 2),
+    ];
+    for (name, slot) in map {
+        let path = std::path::Path::new(dir).join(format!("{name}.png"));
+        if let Ok(img) = image::open(&path) {
+            blit_glyph(atlas, 320, 64, slot, &img.to_rgba8());
+        }
+    }
+}
+
+fn blit_glyph(atlas: &mut [u8], atlas_w: usize, atlas_h: usize, slot: usize, src: &image::RgbaImage) {
+    let ox = slot * 64;
+    for y in 0..64.min(src.height() as usize) {
+        for x in 0..64.min(src.width() as usize) {
+            let p = src.get_pixel(x as u32, y as u32);
+            if p[3] == 0 {
+                continue;
+            }
+            let i = (y * atlas_w + ox + x) * 4;
+            if i + 3 < atlas.len() {
+                atlas[i] = p[0];
+                atlas[i + 1] = p[1];
+                atlas[i + 2] = p[2];
+                atlas[i + 3] = p[3];
+            }
+        }
+    }
+    let _ = atlas_h;
 }
 
 fn put(buf: &mut [u8], w: usize, x: usize, y: usize, r: u8, g: u8, b: u8, a: u8) {

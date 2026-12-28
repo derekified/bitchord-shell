@@ -1,0 +1,12 @@
+# Append to smb.conf on the phone, or include from /etc/samba/smb.conf:
+#
+#   include = /etc/samba/bitchord-inbox.conf
+
+[bitchord-inbox]
+   path = /var/lib/bitchord/Music/Inbox
+   browseable = yes
+   read only = no
+   guest ok = no
+   valid users = bitchord
+   create mask = 0644
+   force user = bitchord

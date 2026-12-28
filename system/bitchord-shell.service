@@ -1,0 +1,15 @@
+[Unit]
+Description=BitChord OS shell chrome (status bar + settings)
+After=bitchord-waydroid.service
+Requires=bitchord-waydroid.service
+
+[Service]
+Type=simple
+Environment=SDL_VIDEODRIVER=wayland
+Environment=SDL_VIDEO_FULLSCREEN=1
+Environment=BITCHORD_STATUS_ICONS=/usr/share/bitchord-shell/status-icons
+ExecStart=/usr/bin/bitchord-shell
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

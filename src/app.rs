@@ -1,195 +1,193 @@
 use crate::gesture::{SwipeDir, TouchTracker};
-use crate::layout::{GRID_COLS, GRID_ROWS, H, ICON_SIZE, PAGES, W};
-use crate::render::renderer::GlassAppearance;
+use crate::layout::{H, STATUS_H};
 use crate::render::Renderer;
+use crate::shell::settings_bluetooth::bluetooth_toggle_y;
+use crate::shell::settings_common::nav_back_hit;
+use crate::shell::settings_menu::{settings_menu_hit, SettingsRow};
+use crate::shell::settings_wifi::wifi_toggle_y;
 use crate::shell::{
-    draw_control_center, draw_dock, draw_home, draw_lock, draw_status_bar, draw_stub_app, icon_at,
+    draw_bluetooth_settings, draw_player_passthrough, draw_settings_menu, draw_status_bar,
+    draw_wifi_settings,
 };
-use crate::spring::Spring;
+use crate::system::nm::connect_open_network;
+use crate::system::{
+    poll_bluetooth, poll_wifi, set_bluetooth_powered, set_wifi_enabled, start_discovery,
+    BluetoothState, WifiState,
+};
 use chrono::Local;
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ShellMode {
-    Lock,
-    Home,
-    StubApp,
+    Player,
+    SettingsMenu,
+    WifiSettings,
+    BluetoothSettings,
 }
 
 pub struct App {
     pub mode: ShellMode,
-    pub locked: bool,
-    pub page: usize,
-    pub page_spring: Spring,
-    pub cc_spring: Spring,
-    pub glass_alpha: f32,
-    pub glass_slider: f32,
-    pub slider_drag: bool,
     pub touch: TouchTracker,
-    pub stub_progress: Spring,
-    pub stub_icon: usize,
-    pub appearance: GlassAppearance,
-    pub needs_blur: bool,
+    pub wifi: WifiState,
+    pub bluetooth: BluetoothState,
+    pub last_poll: Instant,
+    poll_interval: Duration,
 }
 
 impl App {
     pub fn new() -> Self {
+        let wifi = poll_wifi();
+        let bluetooth = poll_bluetooth();
         Self {
-            mode: ShellMode::Lock,
-            locked: true,
-            page: 0,
-            page_spring: Spring::new(0.0, 220.0, 26.0),
-            cc_spring: Spring::new(0.0, 260.0, 28.0),
-            glass_alpha: 0.62,
-            glass_slider: 0.62,
-            slider_drag: false,
+            mode: ShellMode::Player,
             touch: TouchTracker::default(),
-            stub_progress: Spring::new(0.0, 300.0, 30.0),
-            stub_icon: 0,
-            appearance: GlassAppearance::Default,
-            needs_blur: true,
+            wifi,
+            bluetooth,
+            last_poll: Instant::now(),
+            poll_interval: Duration::from_secs(2),
         }
     }
 
-    pub fn step(&mut self, dt: f32) -> bool {
-        let mut anim = false;
-        anim |= self.page_spring.step(dt);
-        anim |= self.cc_spring.step(dt);
-        anim |= self.stub_progress.step(dt);
-        self.glass_alpha = self.glass_slider;
-        anim
+    pub fn step(&mut self, _dt: f32) -> bool {
+        if self.mode != ShellMode::Player && self.last_poll.elapsed() >= self.poll_interval {
+            self.wifi = poll_wifi();
+            self.bluetooth = poll_bluetooth();
+            if self.mode == ShellMode::BluetoothSettings && self.bluetooth.powered {
+                let _ = start_discovery();
+            }
+            self.last_poll = Instant::now();
+        }
+        false
     }
 
     pub fn handle_tap(&mut self, x: f32, y: f32) {
-        if self.cc_spring.value > 0.05 {
-            let sheet_h = H * 0.55;
-            let y0 = -sheet_h + self.cc_spring.value * sheet_h;
-            let track_y = y0 + 130.0;
-            if y >= track_y - 20.0 && y <= track_y + 30.0 && x >= 36.0 && x <= W - 36.0 {
-                self.slider_drag = true;
-                self.glass_slider = ((x - 36.0) / (W - 72.0)).clamp(0.15, 1.0);
-            }
+        if self.mode != ShellMode::Player && nav_back_hit(x, y) {
+            self.mode = match self.mode {
+                ShellMode::SettingsMenu => ShellMode::Player,
+                ShellMode::WifiSettings | ShellMode::BluetoothSettings => ShellMode::SettingsMenu,
+                ShellMode::Player => ShellMode::Player,
+            };
             return;
         }
-        if self.mode == ShellMode::Home {
-            if let Some((idx, rect)) = hit_icon(self.page, x, y) {
-                self.mode = ShellMode::StubApp;
-                self.stub_icon = idx % 8;
-                self.stub_progress.set_target(1.0);
+
+        match self.mode {
+            ShellMode::Player => {
+                if y <= STATUS_H + 6.0 {
+                    self.mode = ShellMode::SettingsMenu;
+                }
+            }
+            ShellMode::SettingsMenu => {
+                if let Some(row) = settings_menu_hit(x, y) {
+                    self.mode = match row {
+                        SettingsRow::Wifi => ShellMode::WifiSettings,
+                        SettingsRow::Bluetooth => ShellMode::BluetoothSettings,
+                    };
+                    self.refresh_system();
+                }
+            }
+            ShellMode::WifiSettings => {
+                if crate::shell::settings_common::toggle_hit(x, y, wifi_toggle_y(), 40.0) {
+                    let target = !self.wifi.radio_on;
+                    if set_wifi_enabled(target).is_ok() {
+                        self.wifi = poll_wifi();
+                    }
+                } else if let Some(ssid) = wifi_network_hit(x, y, &self.wifi) {
+                    if connect_open_network(&ssid).is_ok() {
+                        self.wifi = poll_wifi();
+                    }
+                }
+            }
+            ShellMode::BluetoothSettings => {
+                if crate::shell::settings_common::toggle_hit(x, y, bluetooth_toggle_y(), 40.0) {
+                    let target = !self.bluetooth.powered;
+                    if set_bluetooth_powered(target).is_ok() {
+                        self.bluetooth = poll_bluetooth();
+                        if target {
+                            let _ = start_discovery();
+                        }
+                    }
+                }
             }
         }
     }
 
     pub fn handle_touch_end(&mut self, swipe: Option<SwipeDir>) {
-        if self.slider_drag {
-            self.slider_drag = false;
-            return;
+        if let Some(SwipeDir::Down) = swipe {
+            if self.mode == ShellMode::Player && self.touch.in_top_hotzone() {
+                self.mode = ShellMode::SettingsMenu;
+            }
         }
-
-        if let Some(dir) = swipe {
-            match dir {
-                SwipeDir::Up => {
-                    if self.mode == ShellMode::StubApp && self.stub_progress.value > 0.9 {
-                        self.close_stub();
-                    } else if self.mode == ShellMode::Lock || self.locked {
-                        self.locked = false;
-                        self.mode = ShellMode::Home;
-                    } else if self.touch.near_home_indicator() {
-                        self.close_stub();
-                    }
-                }
-                SwipeDir::Down => {
-                    if self.touch.in_top_right_hotzone() || self.touch.start_x > W * 0.55 {
-                        self.cc_spring.set_target(1.0);
-                    }
-                }
-                SwipeDir::Left => {
-                    if self.mode == ShellMode::Home && self.page + 1 < PAGES {
-                        self.page += 1;
-                        self.page_spring.snap(0.0);
-                    }
-                }
-                SwipeDir::Right => {
-                    if self.cc_spring.value > 0.2 {
-                        self.cc_spring.set_target(0.0);
-                    } else if self.mode == ShellMode::Home && self.page > 0 {
-                        self.page -= 1;
-                        self.page_spring.snap(0.0);
-                    }
-                }
+        if let Some(SwipeDir::Up) = swipe {
+            if self.mode != ShellMode::Player {
+                self.mode = match self.mode {
+                    ShellMode::SettingsMenu => ShellMode::Player,
+                    ShellMode::WifiSettings | ShellMode::BluetoothSettings => ShellMode::SettingsMenu,
+                    ShellMode::Player => ShellMode::Player,
+                };
             }
         }
     }
 
     pub fn handle_touch_move(&mut self, x: f32, y: f32) {
         self.touch.move_to(x, y);
-        if self.slider_drag {
-            self.glass_slider = ((x - 36.0) / (W - 72.0)).clamp(0.15, 1.0);
-            return;
-        }
-        let dx = self.touch.x - self.touch.start_x;
-        if self.mode == ShellMode::Home && dx.abs() > 20.0 {
-            let t = (-dx / W).clamp(-0.35, 0.35);
-            self.page_spring.snap(t);
-        }
-        if self.cc_spring.target > 0.5 {
-            let dy = self.touch.y - self.touch.start_y;
-            let open = (1.0 + dy / 400.0).clamp(0.0, 1.0);
-            self.cc_spring.snap(open);
-        }
     }
 
-    fn close_stub(&mut self) {
-        self.stub_progress.set_target(0.0);
-        if self.stub_progress.value < 0.05 {
-            self.mode = ShellMode::Home;
-        } else {
-            self.mode = ShellMode::Home;
-            self.stub_progress.snap(0.0);
-        }
+    fn refresh_system(&mut self) {
+        self.wifi = poll_wifi();
+        self.bluetooth = poll_bluetooth();
+        self.last_poll = Instant::now();
     }
 
     pub fn render(&mut self, r: &Renderer) {
-        if self.needs_blur {
-            r.update_blur_chain();
-            self.needs_blur = false;
-        }
         r.begin_frame();
-        r.draw_wallpaper();
-
+        r.update_blur_chain();
         let time = Local::now().format("%H:%M").to_string();
-        let date = Local::now().format("%a %b %d").to_string();
 
         match self.mode {
-            ShellMode::Lock => {
-                draw_lock(r, &time, &date, 0.0);
-                draw_status_bar(r, &time, true);
-            }
-            ShellMode::Home | ShellMode::StubApp => {
-                let page_off = self.page_spring.value;
-                draw_home(r, page_off, self.page, self.appearance);
-                draw_dock(r);
+            ShellMode::Player => {
+                draw_player_passthrough(r);
                 draw_status_bar(r, &time, false);
-                if self.mode == ShellMode::StubApp {
-                    draw_stub_app(r, self.stub_progress.value, self.stub_icon);
-                }
+            }
+            ShellMode::SettingsMenu => {
+                draw_settings_menu(r, &time);
+            }
+            ShellMode::WifiSettings => {
+                draw_wifi_settings(r, &time, &self.wifi);
+            }
+            ShellMode::BluetoothSettings => {
+                draw_bluetooth_settings(r, &time, &self.bluetooth);
             }
         }
 
-        draw_control_center(r, self.cc_spring.value, self.glass_alpha, self.glass_slider);
-
         let indicator_y = H - 18.0;
-        r.draw_glass_panel(W * 0.5 - 67.0, indicator_y, 134.0, 5.0, 3.0, 0.25, GlassAppearance::Clear);
+        r.draw_solid_rounded(
+            crate::layout::W * 0.5 - 67.0,
+            indicator_y,
+            134.0,
+            5.0,
+            3.0,
+            [0.0, 0.0, 0.0, 0.22],
+        );
     }
 }
 
-fn hit_icon(page: usize, x: f32, y: f32) -> Option<(usize, [f32; 4])> {
-    let per_page = GRID_COLS * GRID_ROWS;
-    for i in 0..per_page {
-        if let Some((idx, rect)) = icon_at(page, i) {
-            if x >= rect[0] && x <= rect[0] + ICON_SIZE && y >= rect[1] && y <= rect[1] + ICON_SIZE {
-                return Some((idx, rect));
-            }
+fn wifi_network_hit(x: f32, y: f32, state: &WifiState) -> Option<String> {
+    let card_x = 28.0;
+    let card_w = crate::layout::W - 56.0;
+    let card_y = STATUS_H + 72.0;
+    let card_h = 520.0;
+    let net_y = card_y + card_h + 28.0 + 28.0;
+    let row_h = 52.0;
+    let gap = 10.0;
+    if x < card_x || x > card_x + card_w {
+        return None;
+    }
+    let mut row_y = net_y;
+    for net in state.networks.iter().filter(|n| !n.active).take(6) {
+        if y >= row_y && y < row_y + row_h {
+            return Some(net.ssid.clone());
         }
+        row_y += row_h + gap;
     }
     None
 }

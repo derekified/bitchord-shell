@@ -1,4 +1,4 @@
-#pkgname=orchard-glass
+#pkgname=bitchord-shell
 #pkgver=0.1.0
 #pkgrel=1
 #arch=('aarch64' 'x86_64')
@@ -7,11 +7,11 @@
 #license=('MIT')
 #
 #build() {
-#  cd "$srcdir/orchard-glass"
+#  cd "$srcdir/bitchord-shell"
 #  cargo build --release
 #}
 #
 #package() {
-#  install -Dm755 target/release/orchard-glass "$pkgdir/usr/bin/orchard-glass"
-#  install -Dm644 README.md "$pkgdir/usr/share/doc/orchard-glass/README.md"
+#  install -Dm755 target/release/bitchord-shell "$pkgdir/usr/bin/bitchord-shell"
+#  install -Dm644 README.md "$pkgdir/usr/share/doc/bitchord-shell/README.md"
 #}
