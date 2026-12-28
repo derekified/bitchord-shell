@@ -23,6 +23,14 @@ NATIVE_BIN="${BITCHORD_NATIVE_BIN:-}"
 SKIP_PLAYER="${BITCHORD_SKIP_PLAYER:-0}"
 INSTALL_ICONS="${BITCHORD_STATUS_ICONS_SRC:-}"
 
+echo "==> Sync package databases (required on fresh images)"
+if ! pacman -Sy --noconfirm; then
+  echo "pacman sync failed. On the phone try:" >&2
+  echo "  sudo pacman -Syy" >&2
+  echo "  # if still 'could not find database', check /var/lib/pacman/sync/ and mirrorlist" >&2
+  exit 1
+fi
+
 echo "==> Packages (no Rust, no Waydroid)"
 pacman -S --needed --noconfirm \
   sdl2 mesa libglvnd wayland \

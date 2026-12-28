@@ -80,6 +80,29 @@ sudo systemctl enable --now bitchord-player.service bitchord-shell.service
 
 ## Troubleshooting
 
+### `failed to prepare transaction` / `could not find database`
+
+Pacman has no (or stale) sync DBs yet — common on a fresh OrchardLinux flash before the first successful update.
+
+On the phone **before** `install-on-phone.sh`:
+
+```bash
+sudo pacman -Syy
+```
+
+If that fails with mirror 404s, fix Arch Linux ARM mirrors in `/etc/pacman.d/mirrorlist` (uncomment a working `http://…/aarch64` / `$arch` line), then `-Syy` again.
+
+If the error persists:
+
+```bash
+ls -la /var/lib/pacman/sync/    # should fill with *.db after -Syy
+sudo pacman -Syyu               # full sync + upgrade (recommended once)
+```
+
+Root filesystem must be read-write: `mount | grep ' / '` — if `ro`, remount `rw` or fix the image.
+
+The installer now runs `pacman -Sy` automatically; pull the latest `install-on-phone.sh` or run `-Syy` manually first.
+
 | Issue | Fix |
 |--------|-----|
 | Wrong arch | Both binaries must be **aarch64**. |
