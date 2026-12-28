@@ -38,8 +38,14 @@ impl App {
     pub fn new() -> Self {
         let wifi = poll_wifi();
         let bluetooth = poll_bluetooth();
+        let mode = match std::env::var("BITCHORD_SHELL_START_MODE").as_deref() {
+            Ok("settings" | "menu") => ShellMode::SettingsMenu,
+            Ok("wifi") => ShellMode::WifiSettings,
+            Ok("bluetooth" | "bt") => ShellMode::BluetoothSettings,
+            _ => ShellMode::Player,
+        };
         Self {
-            mode: ShellMode::Player,
+            mode,
             touch: TouchTracker::default(),
             wifi,
             bluetooth,

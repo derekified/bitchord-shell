@@ -304,6 +304,42 @@ impl Renderer {
     pub fn shader_root(&self) -> &Path {
         &self.shader_root
     }
+
+    pub fn read_framebuffer_rgba(&self) -> Result<Vec<u8>, String> {
+        let w = W as i32;
+        let h = H as i32;
+        let mut buf = vec![0u8; (w * h * 4) as usize];
+        unsafe {
+            self.gl.viewport(0, 0, w, h);
+            self.gl.read_pixels(
+                0,
+                0,
+                w,
+                h,
+                glow::RGBA,
+                glow::UNSIGNED_BYTE,
+                glow::PixelPackData::Slice(Some(&mut buf)),
+            );
+        }
+        if std::env::var("BITCHORD_SCREENSHOT_FLIP")
+            .map(|v| v == "1")
+            .unwrap_or(false)
+        {
+            flip_rows_vertical(&mut buf, w as usize, h as usize);
+        }
+        Ok(buf)
+    }
+}
+
+fn flip_rows_vertical(buf: &mut [u8], w: usize, h: usize) {
+    let stride = w * 4;
+    for y in 0..h / 2 {
+        let a = y * stride;
+        let b = (h - 1 - y) * stride;
+        for i in 0..stride {
+            buf.swap(a + i, b + i);
+        }
+    }
 }
 
 #[derive(Clone, Copy)]

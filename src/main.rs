@@ -27,6 +27,9 @@ fn run() -> Result<(), String> {
     if std::env::args().any(|a| a == "--sync-indexer") {
         return run_sync_indexer();
     }
+    if let Some(path) = parse_screenshot_path() {
+        return run_screenshot(path);
+    }
     let scale = parse_scale();
     let sdl = sdl2::init().map_err(|e| e.to_string())?;
     let video = sdl.video().map_err(|e| e.to_string())?;
@@ -111,6 +114,41 @@ fn run() -> Result<(), String> {
         }
     }
 
+    Ok(())
+}
+
+fn parse_screenshot_path() -> Option<PathBuf> {
+    std::env::args()
+        .find_map(|a| a.strip_prefix("--screenshot=").map(PathBuf::from))
+}
+
+fn run_screenshot(path: PathBuf) -> Result<(), String> {
+    std::env::set_var("BITCHORD_SHELL_PREVIEW", "1");
+    std::env::set_var("SDL_VIDEO_HIGHDPI_DISABLED", "1");
+    let sdl = sdl2::init().map_err(|e| e.to_string())?;
+    let video = sdl.video().map_err(|e| e.to_string())?;
+    let gl_attr = video.gl_attr();
+    gl_attr.set_context_profile(GLProfile::GLES);
+    gl_attr.set_context_version(3, 0);
+    let window = video
+        .window("BitChord Shell", W as u32, H as u32)
+        .hidden()
+        .opengl()
+        .build()
+        .map_err(|e| e.to_string())?;
+    let _ctx = window.gl_create_context().map_err(|e| e.to_string())?;
+    let gl = Rc::new(unsafe {
+        glow::Context::from_loader_function(|s| video.gl_get_proc_address(s) as *const _)
+    });
+    let renderer = render::Renderer::new(gl, shader_dir())?;
+    let mut app = App::new();
+    app.render(&renderer);
+    window.gl_swap_window();
+    let rgba = renderer.read_framebuffer_rgba()?;
+    let img = image::RgbaImage::from_raw(W as u32, H as u32, rgba)
+        .ok_or("framebuffer size mismatch")?;
+    img.save(&path).map_err(|e| e.to_string())?;
+    eprintln!("wrote {}", path.display());
     Ok(())
 }
 
