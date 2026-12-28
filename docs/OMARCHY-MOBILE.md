@@ -4,6 +4,23 @@
 
 Omarchy’s phone UI is **Quickshell**, started by **`omarchy-launch-shell`**, which **restarts** the shell if it exits. You must stop the **supervisor**, not only `quickshell`.
 
+## SSH vs on-device terminal
+
+Over **SSH**, `systemctl --user` often fails with no `$DBUS_SESSION_BUS_ADDRESS` — that is normal. `enable-bitchord-default-shell.sh` still installs the **`~/.local/bin/omarchy-launch-shell` stub** and a **symlink** under `graphical-session.target.wants/` without D-Bus.
+
+After `git pull`, re-run:
+
+```bash
+./scripts/enable-bitchord-default-shell.sh
+```
+
+Then **log out and in on the phone** (or reboot). To start immediately while the UI is unlocked, on the phone terminal:
+
+```bash
+systemctl --user start bitchord-shell-user.service
+sudo bitchord-force-start.sh
+```
+
 ## Switch now (SSH or terminal on the phone)
 
 After [setup-phone.sh](../scripts/setup-phone.sh) / `install-on-phone.sh`:

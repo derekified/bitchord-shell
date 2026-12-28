@@ -23,8 +23,10 @@ fi
 
 if pgrep -x Hyprland >/dev/null; then
   echo "Hyprland still running (good — BitChord needs this Wayland session)."
-else
+elif [[ -z "${SSH_CONNECTION:-}" ]]; then
   echo "WARNING: Hyprland not found. Log in on the display before starting bitchord-shell." >&2
+else
+  echo "SSH only — Hyprland not visible from here (ok). Unlock the phone display to see BitChord."
 fi
 
 pgrep -af 'quickshell|omarchy-launch-shell' || echo "Omarchy shell stopped."
