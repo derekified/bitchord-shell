@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Omarchy calls this after shell updates — keep BitChord up instead of Quickshell.
+set -euo pipefail
+exec /usr/local/bin/bitchord-shell-launch.sh "$@"
