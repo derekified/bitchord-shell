@@ -7,7 +7,7 @@
 
 **Not Android / Waydroid / BitChord-PC (Electron).** Player setup: [docs/BITCHORD-NATIVE.md](./docs/BITCHORD-NATIVE.md)
 
-See [ARCHITECTURE.md](./ARCHITECTURE.md). **Phone install (SSH, no `cargo` on device):** [INSTALL-PHONE.md](./INSTALL-PHONE.md) + Origin CI `build-aarch64` tarball.
+See [ARCHITECTURE.md](./ARCHITECTURE.md). **Phone one-shot:** `cd ~/bitchord-shell && ./scripts/setup-phone.sh` ([INSTALL-PHONE.md](./INSTALL-PHONE.md) for details).
 
 ## Quick start (desktop preview)
 

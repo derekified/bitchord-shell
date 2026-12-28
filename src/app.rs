@@ -127,7 +127,9 @@ impl App {
             if self.mode != ShellMode::Player {
                 self.mode = match self.mode {
                     ShellMode::SettingsMenu => ShellMode::Player,
-                    ShellMode::WifiSettings | ShellMode::BluetoothSettings => ShellMode::SettingsMenu,
+                    ShellMode::WifiSettings | ShellMode::BluetoothSettings => {
+                        ShellMode::SettingsMenu
+                    }
                     ShellMode::Player => ShellMode::Player,
                 };
             }

@@ -2,8 +2,8 @@ use crate::ios27;
 use crate::layout::{H, STATUS_H, W};
 use crate::render::Renderer;
 use crate::shell::settings_common::{
-    draw_nav_bar, draw_section_header, draw_separator_inset, draw_settings_background,
-    draw_toggle, draw_white_card,
+    draw_nav_bar, draw_section_header, draw_separator_inset, draw_settings_background, draw_toggle,
+    draw_white_card,
 };
 use crate::system::BluetoothState;
 
@@ -19,7 +19,14 @@ pub fn draw_bluetooth_settings(r: &Renderer, time_text: &str, state: &BluetoothS
 
     let icon = 72.0;
     let icon_y = card_y + 44.0;
-    r.draw_solid_rounded(card_x + card_w * 0.5 - icon * 0.5, icon_y, icon, icon, 18.0, ios27::ACCENT_BLUE);
+    r.draw_solid_rounded(
+        card_x + card_w * 0.5 - icon * 0.5,
+        icon_y,
+        icon,
+        icon,
+        18.0,
+        ios27::ACCENT_BLUE,
+    );
     r.draw_glyph(4, card_x + card_w * 0.5 - 22.0, icon_y + 18.0, 44.0, 1.0);
 
     r.draw_text_centered(W * 0.5, icon_y + icon + 28.0, "Bluetooth", 34.0);
@@ -30,7 +37,12 @@ pub fn draw_bluetooth_settings(r: &Renderer, time_text: &str, state: &BluetoothS
     let toggle_y = card_y + card_h - 64.0;
     draw_separator_inset(r, card_x, toggle_y - 12.0, card_w);
     r.draw_text_left(card_x + 24.0, toggle_y + 8.0, "Bluetooth", 19.0);
-    draw_toggle(r, card_x + card_w - 24.0 - 51.0, toggle_y + 4.0, state.powered);
+    draw_toggle(
+        r,
+        card_x + card_w - 24.0 - 51.0,
+        toggle_y + 4.0,
+        state.powered,
+    );
 
     let cap = format!(
         "This device is discoverable as '{}' while Bluetooth Settings is open.",
@@ -44,7 +56,14 @@ pub fn draw_bluetooth_settings(r: &Renderer, time_text: &str, state: &BluetoothS
     let mut row_y = dev_y + 28.0;
     let row_h = 52.0;
     for dev in &state.devices {
-        r.draw_solid_rounded(card_x, row_y, card_w, row_h, ios27::ROW_RADIUS, ios27::BG_CARD);
+        r.draw_solid_rounded(
+            card_x,
+            row_y,
+            card_w,
+            row_h,
+            ios27::ROW_RADIUS,
+            ios27::BG_CARD,
+        );
         r.draw_text_left(card_x + 20.0, row_y + 16.0, &dev.name, 19.0);
         if dev.connected {
             let tr = "Connected";

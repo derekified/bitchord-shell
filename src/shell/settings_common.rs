@@ -1,29 +1,41 @@
 use crate::ios27;
 use crate::layout::{H, STATUS_H, W};
-use crate::render::Renderer;
 use crate::render::renderer::GlassAppearance;
+use crate::render::Renderer;
 use crate::shell::draw_status_bar;
 
 pub fn draw_settings_background(r: &Renderer) {
     r.draw_solid_rect(0.0, 0.0, W, H, ios27::BG_GROUPED);
 }
 
-pub fn draw_nav_bar(
-    r: &Renderer,
-    time_text: &str,
-    show_edit: bool,
-) {
+pub fn draw_nav_bar(r: &Renderer, time_text: &str, show_edit: bool) {
     draw_status_bar(r, time_text, false);
     let y = STATUS_H + 8.0;
     let size = ios27::NAV_BACK_SIZE;
-    r.draw_glass_panel(20.0, y, size, size, size * 0.5, ios27::GLASS_NAV_ALPHA, GlassAppearance::Clear);
+    r.draw_glass_panel(
+        20.0,
+        y,
+        size,
+        size,
+        size * 0.5,
+        ios27::GLASS_NAV_ALPHA,
+        GlassAppearance::Clear,
+    );
     r.draw_text_centered(20.0 + size * 0.5, y + size * 0.5 - 10.0, "<", 22.0);
 
     if show_edit {
         let pill_w = 88.0;
         let pill_h = 38.0;
         let x = W - 20.0 - pill_w;
-        r.draw_glass_panel(x, y + 2.0, pill_w, pill_h, pill_h * 0.5, ios27::GLASS_NAV_ALPHA, GlassAppearance::Clear);
+        r.draw_glass_panel(
+            x,
+            y + 2.0,
+            pill_w,
+            pill_h,
+            pill_h * 0.5,
+            ios27::GLASS_NAV_ALPHA,
+            GlassAppearance::Clear,
+        );
         r.draw_text_centered(x + pill_w * 0.5, y + 12.0, "Edit", 17.0);
     }
 }
@@ -63,7 +75,14 @@ pub fn draw_toggle(r: &Renderer, x: f32, y: f32, on: bool) {
     } else {
         x + 2.0
     };
-    r.draw_solid_rounded(knob_x, y + 2.0, knob, knob, knob * 0.5, [1.0, 1.0, 1.0, 1.0]);
+    r.draw_solid_rounded(
+        knob_x,
+        y + 2.0,
+        knob,
+        knob,
+        knob * 0.5,
+        [1.0, 1.0, 1.0, 1.0],
+    );
 }
 
 pub fn toggle_hit(x: f32, y: f32, row_y: f32, row_h: f32) -> bool {

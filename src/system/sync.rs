@@ -6,9 +6,7 @@ pub const DEFAULT_INBOX: &str = "/var/lib/bitchord/Music/Inbox";
 pub const DEFAULT_LIBRARY: &str = "/var/lib/bitchord/Music/Library";
 pub const STAMP_FILE: &str = "/var/lib/bitchord/.library-generation";
 
-static AUDIO_EXT: &[&str] = &[
-    "mp3", "flac", "m4a", "aac", "ogg", "opus", "wav", "alac",
-];
+static AUDIO_EXT: &[&str] = &["mp3", "flac", "m4a", "aac", "ogg", "opus", "wav", "alac"];
 
 pub fn inbox_paths() -> (PathBuf, PathBuf) {
     let inbox = std::env::var("BITCHORD_SYNC_INBOX")

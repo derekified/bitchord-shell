@@ -20,6 +20,7 @@ fi
 export SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-wayland}"
 export SDL_VIDEO_FULLSCREEN="${SDL_VIDEO_FULLSCREEN:-1}"
 export BITCHORD_STATUS_ICONS="${BITCHORD_STATUS_ICONS:-/usr/share/bitchord-shell/status-icons}"
+export BITCHORD_SHADER_DIR="${BITCHORD_SHADER_DIR:-/usr/share/bitchord-shell/shaders}"
 
 wait_for_wayland() {
   local i
@@ -45,6 +46,7 @@ exec "${RUN_AS[@]}" env \
   SDL_VIDEODRIVER="$SDL_VIDEODRIVER" \
   SDL_VIDEO_FULLSCREEN="$SDL_VIDEO_FULLSCREEN" \
   BITCHORD_STATUS_ICONS="$BITCHORD_STATUS_ICONS" \
+  BITCHORD_SHADER_DIR="$BITCHORD_SHADER_DIR" \
   XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-}" \
   WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-}" \
   /usr/bin/bitchord-shell "$@"

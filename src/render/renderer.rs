@@ -35,12 +35,14 @@ impl Renderer {
         let qh = (H / 4.0) as i32;
 
         let (quad_vao, quad_vbo) = unsafe {
-            let vbo = gl
-                .create_buffer()
-                .map_err(|e| format!("vbo: {e}"))?;
+            let vbo = gl.create_buffer().map_err(|e| format!("vbo: {e}"))?;
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(vbo));
             let verts: [f32; 8] = [-1.0, -1.0, 1.0, -1.0, -1.0, 1.0, 1.0, 1.0];
-            gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytemuck::cast_slice(&verts), glow::STATIC_DRAW);
+            gl.buffer_data_u8_slice(
+                glow::ARRAY_BUFFER,
+                bytemuck::cast_slice(&verts),
+                glow::STATIC_DRAW,
+            );
             let vao = gl.create_vertex_array().map_err(|e| format!("vao: {e}"))?;
             gl.bind_vertex_array(Some(vao));
             gl.enable_vertex_attrib_array(0);
@@ -49,12 +51,31 @@ impl Renderer {
             (vao, vbo)
         };
 
-        let prog_wall = load_shader_pair(&gl, &shader_root.join("fullscreen.vert"), &shader_root.join("textured.frag"))?;
-        let prog_blur = load_shader_pair(&gl, &shader_root.join("fullscreen.vert"), &shader_root.join("blur.frag"))?;
-        let prog_glass = load_shader_pair(&gl, &shader_root.join("fullscreen.vert"), &shader_root.join("glass.frag"))?;
-        let prog_solid = load_shader_pair(&gl, &shader_root.join("fullscreen.vert"), &shader_root.join("solid.frag"))?;
-        let prog_rounded =
-            load_shader_pair(&gl, &shader_root.join("fullscreen.vert"), &shader_root.join("rounded.frag"))?;
+        let prog_wall = load_shader_pair(
+            &gl,
+            &shader_root.join("fullscreen.vert"),
+            &shader_root.join("textured.frag"),
+        )?;
+        let prog_blur = load_shader_pair(
+            &gl,
+            &shader_root.join("fullscreen.vert"),
+            &shader_root.join("blur.frag"),
+        )?;
+        let prog_glass = load_shader_pair(
+            &gl,
+            &shader_root.join("fullscreen.vert"),
+            &shader_root.join("glass.frag"),
+        )?;
+        let prog_solid = load_shader_pair(
+            &gl,
+            &shader_root.join("fullscreen.vert"),
+            &shader_root.join("solid.frag"),
+        )?;
+        let prog_rounded = load_shader_pair(
+            &gl,
+            &shader_root.join("fullscreen.vert"),
+            &shader_root.join("rounded.frag"),
+        )?;
         let prog_tex = prog_wall;
 
         let wall_bytes = generate_wallpaper();
@@ -168,11 +189,27 @@ impl Renderer {
             self.draw_fullscreen();
 
             gl.bind_framebuffer(glow::FRAMEBUFFER, Some(self.blur_fbo));
-            blur_pass(gl, self.prog_blur, self.quarter_tex, self.qw, self.qh, 1.0, 0.0);
+            blur_pass(
+                gl,
+                self.prog_blur,
+                self.quarter_tex,
+                self.qw,
+                self.qh,
+                1.0,
+                0.0,
+            );
             self.draw_fullscreen();
 
             gl.bind_framebuffer(glow::FRAMEBUFFER, Some(self.quarter_fbo));
-            blur_pass(gl, self.prog_blur, self.blur_tex, self.qw, self.qh, 0.0, 1.0);
+            blur_pass(
+                gl,
+                self.prog_blur,
+                self.blur_tex,
+                self.qw,
+                self.qh,
+                0.0,
+                1.0,
+            );
             self.draw_fullscreen();
         }
     }
@@ -184,7 +221,8 @@ impl Renderer {
             self.gl.clear_color(0.02, 0.02, 0.05, 1.0);
             self.gl.clear(glow::COLOR_BUFFER_BIT);
             self.gl.enable(glow::BLEND);
-            self.gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
+            self.gl
+                .blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
         }
     }
 
@@ -252,15 +290,7 @@ impl Renderer {
         let atlas_w = 320.0_f32;
         let u0 = (glyph_index as f32 * 64.0) / atlas_w;
         let u1 = u0 + 64.0 / atlas_w;
-        self.draw_texture_region(
-            self.glyph_tex,
-            x,
-            y,
-            size,
-            size,
-            [u0, 0.0, u1, 1.0],
-            alpha,
-        );
+        self.draw_texture_region(self.glyph_tex, x, y, size, size, [u0, 0.0, u1, 1.0], alpha);
     }
 
     pub fn draw_icon(&self, index: usize, x: f32, y: f32, size: f32, scale: f32) {
@@ -416,10 +446,26 @@ fn upload_rgba(gl: &glow::Context, w: i32, h: i32, data: &[u8]) -> Result<glow::
     unsafe {
         let tex = gl.create_texture().map_err(|e| e.to_string())?;
         gl.bind_texture(glow::TEXTURE_2D, Some(tex));
-        gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, glow::LINEAR as i32);
-        gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAG_FILTER, glow::LINEAR as i32);
-        gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE as i32);
-        gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE as i32);
+        gl.tex_parameter_i32(
+            glow::TEXTURE_2D,
+            glow::TEXTURE_MIN_FILTER,
+            glow::LINEAR as i32,
+        );
+        gl.tex_parameter_i32(
+            glow::TEXTURE_2D,
+            glow::TEXTURE_MAG_FILTER,
+            glow::LINEAR as i32,
+        );
+        gl.tex_parameter_i32(
+            glow::TEXTURE_2D,
+            glow::TEXTURE_WRAP_S,
+            glow::CLAMP_TO_EDGE as i32,
+        );
+        gl.tex_parameter_i32(
+            glow::TEXTURE_2D,
+            glow::TEXTURE_WRAP_T,
+            glow::CLAMP_TO_EDGE as i32,
+        );
         gl.tex_image_2d(
             glow::TEXTURE_2D,
             0,
@@ -554,7 +600,16 @@ fn draw_battery(buf: &mut [u8], atlas_w: usize, _h: usize, slot: usize) {
 
 fn draw_lock(buf: &mut [u8], atlas_w: usize, _h: usize, slot: usize) {
     let ox = slot * 64 + 20;
-    stroke_arc(buf, atlas_w, 64, ox + 12, 30, 10.0, 0.0, std::f32::consts::PI);
+    stroke_arc(
+        buf,
+        atlas_w,
+        64,
+        ox + 12,
+        30,
+        10.0,
+        0.0,
+        std::f32::consts::PI,
+    );
     fill_rect(buf, atlas_w, ox, 32, 24, 18);
 }
 
@@ -601,7 +656,16 @@ fn fill_dot(buf: &mut [u8], w: usize, cx: usize, cy: usize, r: usize) {
     }
 }
 
-fn stroke_arc(buf: &mut [u8], w: usize, _h: usize, cx: usize, cy: usize, radius: f32, a0: f32, a1: f32) {
+fn stroke_arc(
+    buf: &mut [u8],
+    w: usize,
+    _h: usize,
+    cx: usize,
+    cy: usize,
+    radius: f32,
+    a0: f32,
+    a1: f32,
+) {
     let steps = 48;
     for s in 0..steps {
         let t = a0 + (a1 - a0) * s as f32 / steps as f32;
@@ -613,11 +677,7 @@ fn stroke_arc(buf: &mut [u8], w: usize, _h: usize, cx: usize, cy: usize, radius:
 }
 
 fn load_deb_status_icons(dir: &str, atlas: &mut [u8]) {
-    let map = [
-        ("wifi", 0usize),
-        ("cellular", 1),
-        ("battery", 2),
-    ];
+    let map = [("wifi", 0usize), ("cellular", 1), ("battery", 2)];
     for (name, slot) in map {
         let path = std::path::Path::new(dir).join(format!("{name}.png"));
         if let Ok(img) = image::open(&path) {
@@ -626,7 +686,13 @@ fn load_deb_status_icons(dir: &str, atlas: &mut [u8]) {
     }
 }
 
-fn blit_glyph(atlas: &mut [u8], atlas_w: usize, atlas_h: usize, slot: usize, src: &image::RgbaImage) {
+fn blit_glyph(
+    atlas: &mut [u8],
+    atlas_w: usize,
+    atlas_h: usize,
+    slot: usize,
+    src: &image::RgbaImage,
+) {
     let ox = slot * 64;
     for y in 0..64.min(src.height() as usize) {
         for x in 0..64.min(src.width() as usize) {

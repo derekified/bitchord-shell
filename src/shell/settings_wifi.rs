@@ -2,8 +2,8 @@ use crate::ios27;
 use crate::layout::{H, STATUS_H, W};
 use crate::render::Renderer;
 use crate::shell::settings_common::{
-    draw_nav_bar, draw_section_header, draw_separator_inset, draw_settings_background,
-    draw_toggle, draw_white_card,
+    draw_nav_bar, draw_section_header, draw_separator_inset, draw_settings_background, draw_toggle,
+    draw_white_card,
 };
 use crate::system::WifiState;
 
@@ -19,7 +19,14 @@ pub fn draw_wifi_settings(r: &Renderer, time_text: &str, state: &WifiState) {
 
     let icon = 72.0;
     let icon_y = card_y + 44.0;
-    r.draw_solid_rounded(card_x + card_w * 0.5 - icon * 0.5, icon_y, icon, icon, 18.0, ios27::ACCENT_BLUE);
+    r.draw_solid_rounded(
+        card_x + card_w * 0.5 - icon * 0.5,
+        icon_y,
+        icon,
+        icon,
+        18.0,
+        ios27::ACCENT_BLUE,
+    );
     r.draw_glyph(0, card_x + card_w * 0.5 - 22.0, icon_y + 20.0, 44.0, 1.0);
 
     r.draw_text_centered(W * 0.5, icon_y + icon + 28.0, "Wi-Fi", 34.0);
@@ -30,7 +37,12 @@ pub fn draw_wifi_settings(r: &Renderer, time_text: &str, state: &WifiState) {
     let toggle_y = card_y + card_h - 120.0;
     draw_separator_inset(r, card_x, toggle_y - 12.0, card_w);
     r.draw_text_left(card_x + 24.0, toggle_y + 8.0, "Wi-Fi", 19.0);
-    draw_toggle(r, card_x + card_w - 24.0 - 51.0, toggle_y + 4.0, state.radio_on);
+    draw_toggle(
+        r,
+        card_x + card_w - 24.0 - 51.0,
+        toggle_y + 4.0,
+        state.radio_on,
+    );
 
     if let Some(conn) = &state.connected {
         let row_y = card_y + card_h - 56.0;
@@ -50,13 +62,27 @@ pub fn draw_wifi_settings(r: &Renderer, time_text: &str, state: &WifiState) {
     let mut row_y = net_y + 28.0;
     let row_h = 52.0;
     for net in state.networks.iter().filter(|n| !n.active).take(6) {
-        r.draw_solid_rounded(card_x, row_y, card_w, row_h, ios27::ROW_RADIUS, ios27::BG_CARD);
+        r.draw_solid_rounded(
+            card_x,
+            row_y,
+            card_w,
+            row_h,
+            ios27::ROW_RADIUS,
+            ios27::BG_CARD,
+        );
         r.draw_text_left(card_x + 20.0, row_y + 16.0, &net.ssid, 19.0);
         row_y += row_h + 10.0;
     }
 
     if state.radio_on && state.networks.iter().all(|n| n.active) {
-        r.draw_solid_rounded(card_x, row_y, card_w, row_h, ios27::ROW_RADIUS, ios27::BG_CARD);
+        r.draw_solid_rounded(
+            card_x,
+            row_y,
+            card_w,
+            row_h,
+            ios27::ROW_RADIUS,
+            ios27::BG_CARD,
+        );
         r.draw_text_left(card_x + 20.0, row_y + 16.0, "Other...", 19.0);
     }
 

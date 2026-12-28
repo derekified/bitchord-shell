@@ -1,8 +1,6 @@
 use crate::layout::{STATUS_H, W};
 use crate::render::Renderer;
-use crate::shell::settings_common::{
-    draw_list_row, draw_nav_bar, draw_settings_background,
-};
+use crate::shell::settings_common::{draw_list_row, draw_nav_bar, draw_settings_background};
 pub fn draw_settings_menu(r: &Renderer, time_text: &str) {
     draw_settings_background(r);
     draw_nav_bar(r, time_text, false);
@@ -17,7 +15,12 @@ pub fn draw_settings_menu(r: &Renderer, time_text: &str) {
     draw_list_row(r, x, y, w, h, "Bluetooth", ">");
     y += h + 12.0;
     draw_list_row(r, x, y, w, h, "Music sync (SMB inbox)", "");
-    r.draw_text_left(x + 20.0, y + 32.0, "Drop files on Mac → appear in Library", 13.0);
+    r.draw_text_left(
+        x + 20.0,
+        y + 32.0,
+        "Drop files on Mac → appear in Library",
+        13.0,
+    );
 }
 
 pub fn settings_menu_hit(x: f32, y: f32) -> Option<SettingsRow> {

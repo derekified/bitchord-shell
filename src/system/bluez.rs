@@ -88,12 +88,14 @@ pub fn poll_bluetooth() -> BluetoothState {
         }
     }
 
-    state.devices.sort_by(|a, b| b.connected.cmp(&a.connected).then(a.name.cmp(&b.name)));
+    state
+        .devices
+        .sort_by(|a, b| b.connected.cmp(&a.connected).then(a.name.cmp(&b.name)));
     state
 }
 
 pub fn set_bluetooth_powered(on: bool) -> Result<(), String> {
-  let cmd = if on { "power on" } else { "power off" };
+    let cmd = if on { "power on" } else { "power off" };
     bluetoothctl_run(&[cmd])
 }
 

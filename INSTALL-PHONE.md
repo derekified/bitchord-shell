@@ -1,4 +1,19 @@
-# Install on your phone (SSH, no Rust build on device)
+# Install on your phone (SSH)
+
+## Lazy mode (one command)
+
+```bash
+git clone https://github.com/derekified/bitchord-shell.git ~/bitchord-shell
+cd ~/bitchord-shell
+chmod +x scripts/setup-phone.sh
+./scripts/setup-phone.sh --pull
+```
+
+Downloads the release tarball automatically, or **builds on the phone** if the release is not ready yet. No artifact hunting. Then installs packages, systemd units, and force-starts services.
+
+---
+
+# Manual steps (SSH)
 
 Origin repo: **https://origin.cursor.com/doruk-aydin/tmp-515682d61ebf5f49**
 

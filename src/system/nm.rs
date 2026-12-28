@@ -30,7 +30,9 @@ impl Default for WifiState {
 }
 
 pub fn poll_wifi() -> WifiState {
-    let radio_on = nmcli_ok(&["radio", "wifi"]).map(|s| s.trim() == "enabled").unwrap_or(false);
+    let radio_on = nmcli_ok(&["radio", "wifi"])
+        .map(|s| s.trim() == "enabled")
+        .unwrap_or(false);
 
     let mut state = WifiState {
         radio_on,

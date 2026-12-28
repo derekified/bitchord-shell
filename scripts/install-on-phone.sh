@@ -119,6 +119,7 @@ install -Dm755 "$REPO_ROOT/scripts/bitchord-doctor.sh" /usr/local/bin/bitchord-d
 install -Dm755 "$REPO_ROOT/scripts/ensure-bitchord-shell-binary.sh" /usr/local/bin/ensure-bitchord-shell-binary
 install -Dm755 "$REPO_ROOT/scripts/bitchord-stop-all.sh" /usr/local/bin/bitchord-stop-all.sh
 install -Dm755 "$REPO_ROOT/scripts/bitchord-force-start.sh" /usr/local/bin/bitchord-force-start.sh
+install -Dm755 "$REPO_ROOT/scripts/setup-phone.sh" /usr/local/bin/bitchord-setup-phone
 install -Dm755 "$REPO_ROOT/scripts/extract-deb-icons.sh" /usr/local/bin/bitchord-extract-deb-icons.sh
 install -Dm644 "$REPO_ROOT/system/bitchord-shell.service" /etc/systemd/system/bitchord-shell.service
 install -Dm644 "$REPO_ROOT/system/bitchord-sync.service" /etc/systemd/system/bitchord-sync.service
@@ -150,6 +151,10 @@ echo "==> Data dirs"
 id -u bitchord &>/dev/null || useradd -r -m -d /var/lib/bitchord bitchord
 mkdir -p /var/lib/bitchord/Music/{Inbox,Library}
 install -dm755 /usr/share/bitchord-shell/status-icons
+if [[ -d "$REPO_ROOT/shaders" ]]; then
+  rm -rf /usr/share/bitchord-shell/shaders
+  cp -a "$REPO_ROOT/shaders" /usr/share/bitchord-shell/shaders
+fi
 chown -R bitchord:bitchord /var/lib/bitchord
 if [[ -n "$SESSION_USER" ]]; then
   usermod -aG bitchord "$SESSION_USER" 2>/dev/null || true

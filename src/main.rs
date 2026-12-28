@@ -48,9 +48,7 @@ fn run() -> Result<(), String> {
 
     let _ctx: GLContext = window.gl_create_context().map_err(|e| e.to_string())?;
     let gl = Rc::new(unsafe {
-        glow::Context::from_loader_function(|s| {
-            video.gl_get_proc_address(s) as *const _
-        })
+        glow::Context::from_loader_function(|s| video.gl_get_proc_address(s) as *const _)
     });
 
     let shader_root = shader_dir();
@@ -69,8 +67,14 @@ fn run() -> Result<(), String> {
         for event in event_pump.poll_iter() {
             match event {
                 Event::Quit { .. } => running = false,
-                Event::KeyDown { keycode: Some(Keycode::Escape), .. } => running = false,
-                Event::KeyDown { keycode: Some(Keycode::S), .. } => {
+                Event::KeyDown {
+                    keycode: Some(Keycode::Escape),
+                    ..
+                } => running = false,
+                Event::KeyDown {
+                    keycode: Some(Keycode::S),
+                    ..
+                } => {
                     app.mode = app::ShellMode::SettingsMenu;
                 }
                 Event::MouseButtonDown { x, y, .. } => {
@@ -98,7 +102,9 @@ fn run() -> Result<(), String> {
                     let swipe = app.touch.end();
                     app.handle_touch_end(swipe);
                 }
-                Event::FingerMotion { touch_id, x, y, .. } if app.touch.active && app.touch.pointer_id == touch_id as i32 => {
+                Event::FingerMotion { touch_id, x, y, .. }
+                    if app.touch.active && app.touch.pointer_id == touch_id as i32 =>
+                {
                     app.handle_touch_move(x * W, y * H);
                 }
                 _ => {}
@@ -118,8 +124,7 @@ fn run() -> Result<(), String> {
 }
 
 fn parse_screenshot_path() -> Option<PathBuf> {
-    std::env::args()
-        .find_map(|a| a.strip_prefix("--screenshot=").map(PathBuf::from))
+    std::env::args().find_map(|a| a.strip_prefix("--screenshot=").map(PathBuf::from))
 }
 
 fn run_screenshot(path: PathBuf) -> Result<(), String> {
@@ -145,8 +150,8 @@ fn run_screenshot(path: PathBuf) -> Result<(), String> {
     app.render(&renderer);
     window.gl_swap_window();
     let rgba = renderer.read_framebuffer_rgba()?;
-    let img = image::RgbaImage::from_raw(W as u32, H as u32, rgba)
-        .ok_or("framebuffer size mismatch")?;
+    let img =
+        image::RgbaImage::from_raw(W as u32, H as u32, rgba).ok_or("framebuffer size mismatch")?;
     img.save(&path).map_err(|e| e.to_string())?;
     eprintln!("wrote {}", path.display());
     Ok(())
@@ -164,8 +169,31 @@ fn to_logical(x: f32, y: f32, scale: f32) -> (f32, f32) {
 }
 
 fn shader_dir() -> PathBuf {
-    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    manifest.join("shaders")
+    if let Ok(p) = std::env::var("BITCHORD_SHADER_DIR") {
+        let path = PathBuf::from(&p);
+        if path.is_dir() {
+            return path;
+        }
+    }
+    const SYSTEM: &str = "/usr/share/bitchord-shell/shaders";
+    if PathBuf::from(SYSTEM).is_dir() {
+        return PathBuf::from(SYSTEM);
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let next_to_bin = dir.join("bitchord-shell-shaders");
+            if next_to_bin.is_dir() {
+                return next_to_bin;
+            }
+            if let Some(repo) = dir.parent() {
+                let repo_shaders = repo.join("shaders");
+                if repo_shaders.is_dir() {
+                    return repo_shaders;
+                }
+            }
+        }
+    }
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("shaders")
 }
 
 fn run_sync_indexer() -> Result<(), String> {
@@ -177,7 +205,7 @@ fn run_sync_indexer() -> Result<(), String> {
         .and_then(|s| s.parse().ok())
         .unwrap_or(3u64);
     let (inbox, library) = inbox_paths();
-  eprintln!(
+    eprintln!(
         "bitchord-shell --sync-indexer: {} → {}",
         inbox.display(),
         library.display()
