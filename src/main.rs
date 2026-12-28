@@ -1,0 +1,134 @@
+mod app;
+mod gesture;
+mod layout;
+mod render;
+mod shell;
+mod spring;
+mod text;
+
+use app::App;
+use layout::{H, W};
+use sdl2::event::Event;
+use sdl2::keyboard::Keycode;
+use sdl2::video::{GLContext, GLProfile};
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::time::Instant;
+
+fn main() {
+    if let Err(e) = run() {
+        eprintln!("orchard-glass error: {e}");
+        std::process::exit(1);
+    }
+}
+
+fn run() -> Result<(), String> {
+    let scale = parse_scale();
+    let sdl = sdl2::init().map_err(|e| e.to_string())?;
+    let video = sdl.video().map_err(|e| e.to_string())?;
+
+    let gl_attr = video.gl_attr();
+    gl_attr.set_context_profile(GLProfile::GLES);
+    gl_attr.set_context_version(3, 0);
+
+    let window = video
+        .window("Orchard Glass", (W * scale) as u32, (H * scale) as u32)
+        .position_centered()
+        .resizable()
+        .opengl()
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let _ctx: GLContext = window.gl_create_context().map_err(|e| e.to_string())?;
+    let gl = Rc::new(unsafe {
+        glow::Context::from_loader_function(|s| {
+            video.gl_get_proc_address(s) as *const _
+        })
+    });
+
+    let shader_root = shader_dir();
+    let renderer = render::Renderer::new(gl.clone(), shader_root)?;
+    let mut app = App::new();
+
+    let mut event_pump = sdl.event_pump().map_err(|e| e.to_string())?;
+    let mut last = Instant::now();
+    let mut running = true;
+
+    while running {
+        let now = Instant::now();
+        let dt = (now - last).as_secs_f32().min(0.05);
+        last = now;
+
+        for event in event_pump.poll_iter() {
+            match event {
+                Event::Quit { .. } => running = false,
+                Event::KeyDown { keycode: Some(Keycode::Escape), .. } => running = false,
+                Event::KeyDown { keycode: Some(Keycode::L), .. } => {
+                    app.mode = app::ShellMode::Lock;
+                    app.locked = true;
+                }
+                Event::KeyDown { keycode: Some(Keycode::Right), .. } => {
+                    app.cc_spring.set_target(1.0);
+                }
+                Event::KeyDown { keycode: Some(Keycode::Left), .. } => {
+                    app.cc_spring.set_target(0.0);
+                }
+                Event::MouseButtonDown { x, y, .. } => {
+                    let (sx, sy) = to_logical(x as f32, y as f32, scale);
+                    app.touch.begin(0, sx, sy);
+                    app.handle_tap(sx, sy);
+                }
+                Event::MouseButtonUp { .. } => {
+                    let swipe = app.touch.end();
+                    app.handle_touch_end(swipe);
+                }
+                Event::MouseMotion { x, y, .. } => {
+                    if app.touch.active {
+                        let (sx, sy) = to_logical(x as f32, y as f32, scale);
+                        app.handle_touch_move(sx, sy);
+                    }
+                }
+                Event::FingerDown { touch_id, x, y, .. } => {
+                    let sx = x * W;
+                    let sy = y * H;
+                    app.touch.begin(touch_id as i32, sx, sy);
+                    app.handle_tap(sx, sy);
+                }
+                Event::FingerUp { .. } => {
+                    let swipe = app.touch.end();
+                    app.handle_touch_end(swipe);
+                }
+                Event::FingerMotion { touch_id, x, y, .. } if app.touch.active && app.touch.pointer_id == touch_id as i32 => {
+                    app.handle_touch_move(x * W, y * H);
+                }
+                _ => {}
+            }
+        }
+
+        let anim = app.step(dt);
+        app.render(&renderer);
+        window.gl_swap_window();
+
+        if !anim {
+            std::thread::sleep(std::time::Duration::from_millis(16));
+        }
+    }
+
+    Ok(())
+}
+
+fn parse_scale() -> f32 {
+    std::env::args()
+        .find_map(|a| a.strip_prefix("--scale=").map(|s| s.parse().unwrap_or(1.0)))
+        .unwrap_or(1.0_f32)
+        .clamp(0.5_f32, 3.0_f32)
+}
+
+fn to_logical(x: f32, y: f32, scale: f32) -> (f32, f32) {
+    (x / scale, y / scale)
+}
+
+fn shader_dir() -> PathBuf {
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    manifest.join("shaders")
+}

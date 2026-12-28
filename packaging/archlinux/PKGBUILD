@@ -1,0 +1,17 @@
+#pkgname=orchard-glass
+#pkgver=0.1.0
+#pkgrel=1
+#arch=('aarch64' 'x86_64')
+#depends=('sdl2' 'mesa')
+#makedepends=('rust' 'cargo')
+#license=('MIT')
+#
+#build() {
+#  cd "$srcdir/orchard-glass"
+#  cargo build --release
+#}
+#
+#package() {
+#  install -Dm755 target/release/orchard-glass "$pkgdir/usr/bin/orchard-glass"
+#  install -Dm644 README.md "$pkgdir/usr/share/doc/orchard-glass/README.md"
+#}

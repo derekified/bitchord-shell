@@ -1,0 +1,22 @@
+[package]
+name = "orchard-glass"
+version = "0.1.0"
+edition = "2021"
+description = "iOS 27 Liquid Glass shell prototype for Arch Linux ARM (OrchardLinux / iPhone 6 class hardware)"
+license = "MIT"
+readme = "README.md"
+
+[dependencies]
+bytemuck = { version = "1", features = ["derive"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+glow = "0.16"
+sdl2 = { version = "0.38" }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+
+[profile.dev]
+opt-level = 1

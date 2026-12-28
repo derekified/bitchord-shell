@@ -1,0 +1,544 @@
+use crate::layout::{H, W};
+use crate::render::gl_util::{load_shader_pair, uniform_location};
+use crate::text::TextEngine;
+use glow::HasContext;
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+pub struct Renderer {
+    pub gl: Rc<glow::Context>,
+    shader_root: PathBuf,
+    quad_vao: glow::VertexArray,
+    quad_vbo: glow::Buffer,
+    prog_wall: glow::Program,
+    prog_blur: glow::Program,
+    prog_glass: glow::Program,
+    prog_solid: glow::Program,
+    prog_tex: glow::Program,
+    wall_tex: glow::Texture,
+    quarter_tex: glow::Texture,
+    blur_tex: glow::Texture,
+    quarter_fbo: glow::Framebuffer,
+    blur_fbo: glow::Framebuffer,
+    glyph_tex: glow::Texture,
+    icon_tex: glow::Texture,
+    pub qw: i32,
+    pub qh: i32,
+    pub text: RefCell<TextEngine>,
+}
+
+impl Renderer {
+    pub fn new(gl: Rc<glow::Context>, shader_root: PathBuf) -> Result<Self, String> {
+        let qw = (W / 4.0) as i32;
+        let qh = (H / 4.0) as i32;
+
+        let (quad_vao, quad_vbo) = unsafe {
+            let vbo = gl
+                .create_buffer()
+                .map_err(|e| format!("vbo: {e}"))?;
+            gl.bind_buffer(glow::ARRAY_BUFFER, Some(vbo));
+            let verts: [f32; 8] = [-1.0, -1.0, 1.0, -1.0, -1.0, 1.0, 1.0, 1.0];
+            gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytemuck::cast_slice(&verts), glow::STATIC_DRAW);
+            let vao = gl.create_vertex_array().map_err(|e| format!("vao: {e}"))?;
+            gl.bind_vertex_array(Some(vao));
+            gl.enable_vertex_attrib_array(0);
+            gl.vertex_attrib_pointer_f32(0, 2, glow::FLOAT, false, 8, 0);
+            gl.bind_vertex_array(None);
+            (vao, vbo)
+        };
+
+        let prog_wall = load_shader_pair(&gl, &shader_root.join("fullscreen.vert"), &shader_root.join("textured.frag"))?;
+        let prog_blur = load_shader_pair(&gl, &shader_root.join("fullscreen.vert"), &shader_root.join("blur.frag"))?;
+        let prog_glass = load_shader_pair(&gl, &shader_root.join("fullscreen.vert"), &shader_root.join("glass.frag"))?;
+        let prog_solid = load_shader_pair(&gl, &shader_root.join("fullscreen.vert"), &shader_root.join("solid.frag"))?;
+        let prog_tex = prog_wall;
+
+        let wall_bytes = generate_wallpaper();
+        let wall_tex = upload_rgba(&gl, W as i32, H as i32, &wall_bytes)?;
+        let quarter_tex = empty_tex(&gl, qw, qh)?;
+        let blur_tex = empty_tex(&gl, qw, qh)?;
+        let quarter_fbo = fbo_with_tex(&gl, quarter_tex)?;
+        let blur_fbo = fbo_with_tex(&gl, blur_tex)?;
+        let glyph_bytes = bake_glyphs_atlas();
+        let glyph_tex = upload_rgba(&gl, 256, 64, &glyph_bytes)?;
+        let icon_bytes = bake_icon_atlas();
+        let icon_tex = upload_rgba(&gl, 512, 512, &icon_bytes)?;
+
+        let text = RefCell::new(TextEngine::new(gl.clone()));
+
+        Ok(Self {
+            gl,
+            shader_root,
+            quad_vao,
+            quad_vbo,
+            prog_wall,
+            prog_blur,
+            prog_glass,
+            prog_solid,
+            prog_tex,
+            wall_tex,
+            quarter_tex,
+            blur_tex,
+            quarter_fbo,
+            blur_fbo,
+            glyph_tex,
+            icon_tex,
+            qw,
+            qh,
+            text,
+        })
+    }
+
+    pub fn draw_text_left(&self, x: f32, y: f32, text: &str, size: f32) {
+        let tex_prog = self.prog_tex;
+        self.text.borrow().draw(
+            |t, px, py, w, h, uv| {
+                self.draw_texture_region(t, px, py, w, h, uv, 1.0);
+            },
+            x,
+            y,
+            text,
+            size,
+        );
+        let _ = tex_prog;
+    }
+
+    pub fn draw_text_centered(&self, cx: f32, y: f32, text: &str, size: f32) {
+        let w = self.text.borrow().measure(text, size);
+        self.draw_text_left(cx - w * 0.5, y, text, size);
+    }
+
+    fn draw_fullscreen(&self) {
+        unsafe {
+            self.gl.bind_vertex_array(Some(self.quad_vao));
+            self.gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
+            self.gl.bind_vertex_array(None);
+        }
+    }
+
+    pub fn update_blur_chain(&self) {
+        let gl = &self.gl;
+        unsafe {
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(self.quarter_fbo));
+            gl.viewport(0, 0, self.qw, self.qh);
+            gl.use_program(Some(self.prog_wall));
+            if let Some(loc) = uniform_location(gl, self.prog_wall, "u_tex") {
+                gl.uniform_1_i32(Some(&loc), 0);
+            }
+            set_screen_panel(gl, self.prog_wall, [0.0, 0.0, W, H], [0.0, 0.0, W, H]);
+            if let Some(loc) = uniform_location(gl, self.prog_wall, "u_uvrect") {
+                gl.uniform_4_f32(Some(&loc), 0.0, 0.0, 1.0, 1.0);
+            }
+            gl.active_texture(glow::TEXTURE0);
+            gl.bind_texture(glow::TEXTURE_2D, Some(self.wall_tex));
+            self.draw_fullscreen();
+
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(self.blur_fbo));
+            blur_pass(gl, self.prog_blur, self.quarter_tex, self.qw, self.qh, 1.0, 0.0);
+            self.draw_fullscreen();
+
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(self.quarter_fbo));
+            blur_pass(gl, self.prog_blur, self.blur_tex, self.qw, self.qh, 0.0, 1.0);
+            self.draw_fullscreen();
+        }
+    }
+
+    pub fn begin_frame(&self) {
+        unsafe {
+            self.gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+            self.gl.viewport(0, 0, W as i32, H as i32);
+            self.gl.clear_color(0.02, 0.02, 0.05, 1.0);
+            self.gl.clear(glow::COLOR_BUFFER_BIT);
+            self.gl.enable(glow::BLEND);
+            self.gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
+        }
+    }
+
+    pub fn draw_wallpaper(&self) {
+        let gl = &self.gl;
+        unsafe {
+            gl.use_program(Some(self.prog_wall));
+            set_tex_rect(gl, self.prog_wall, [0.0, 0.0, W, H], [0.0, 0.0, 1.0, 1.0]);
+            gl.active_texture(glow::TEXTURE0);
+            gl.bind_texture(glow::TEXTURE_2D, Some(self.wall_tex));
+            self.draw_fullscreen();
+        }
+    }
+
+    pub fn draw_glass_panel(
+        &self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        corner: f32,
+        glass_alpha: f32,
+        appearance: GlassAppearance,
+    ) {
+        let (rim, refraction, contrast, tint, sat) = appearance.params();
+        let gl = &self.gl;
+        unsafe {
+            gl.use_program(Some(self.prog_glass));
+            set_screen_panel(gl, self.prog_glass, [0.0, 0.0, W, H], [x, y, w, h]);
+            set_uniform_f1(gl, self.prog_glass, "u_corner", corner);
+            set_uniform_f1(gl, self.prog_glass, "u_glass_alpha", glass_alpha);
+            set_uniform_f1(gl, self.prog_glass, "u_rim", rim);
+            set_uniform_f1(gl, self.prog_glass, "u_refraction", refraction);
+            set_uniform_f1(gl, self.prog_glass, "u_contrast", contrast);
+            set_uniform_f3(gl, self.prog_glass, "u_tint", tint);
+            set_uniform_f1(gl, self.prog_glass, "u_saturation", sat);
+            gl.active_texture(glow::TEXTURE0);
+            gl.bind_texture(glow::TEXTURE_2D, Some(self.wall_tex));
+            if let Some(loc) = uniform_location(gl, self.prog_glass, "u_wall") {
+                gl.uniform_1_i32(Some(&loc), 0);
+            }
+            gl.active_texture(glow::TEXTURE1);
+            gl.bind_texture(glow::TEXTURE_2D, Some(self.quarter_tex));
+            if let Some(loc) = uniform_location(gl, self.prog_glass, "u_blur") {
+                gl.uniform_1_i32(Some(&loc), 1);
+            }
+            self.draw_fullscreen();
+        }
+    }
+
+    pub fn draw_solid_rect(&self, x: f32, y: f32, w: f32, h: f32, color: [f32; 4]) {
+        // Simplified: draw glass with alpha 0 and tint — use scissor
+        let gl = &self.gl;
+        unsafe {
+            gl.enable(glow::SCISSOR_TEST);
+            gl.scissor(x as i32, (H - y - h) as i32, w as i32, h as i32);
+            gl.use_program(Some(self.prog_solid));
+            set_uniform_f4(gl, self.prog_solid, "u_color", color);
+            self.draw_fullscreen();
+            gl.disable(glow::SCISSOR_TEST);
+        }
+    }
+
+    pub fn draw_glyph(&self, glyph_index: usize, x: f32, y: f32, size: f32, alpha: f32) {
+        let u0 = (glyph_index as f32 * 64.0) / 256.0;
+        let u1 = u0 + 64.0 / 256.0;
+        self.draw_texture_region(
+            self.glyph_tex,
+            x,
+            y,
+            size,
+            size,
+            [u0, 0.0, u1, 1.0],
+            alpha,
+        );
+    }
+
+    pub fn draw_icon(&self, index: usize, x: f32, y: f32, size: f32, scale: f32) {
+        let cols = 4;
+        let row = index / cols;
+        let col = index % cols;
+        let cell = 128.0;
+        let u0 = (col as f32 * cell) / 512.0;
+        let v0 = (row as f32 * cell) / 512.0;
+        let u1 = u0 + cell / 512.0;
+        let v1 = v0 + cell / 512.0;
+        let s = size * scale;
+        let ox = x + (size - s) * 0.5;
+        let oy = y + (size - s) * 0.5;
+        self.draw_texture_region(self.icon_tex, ox, oy, s, s, [u0, v0, u1, v1], 1.0);
+    }
+
+    fn draw_texture_region(
+        &self,
+        tex: glow::Texture,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        uv: [f32; 4],
+        alpha: f32,
+    ) {
+        let gl = &self.gl;
+        unsafe {
+            gl.use_program(Some(self.prog_tex));
+            set_tex_rect(gl, self.prog_tex, [x, y, w, h], uv);
+            gl.active_texture(glow::TEXTURE0);
+            gl.bind_texture(glow::TEXTURE_2D, Some(tex));
+            if let Some(loc) = uniform_location(gl, self.prog_tex, "u_tex") {
+                gl.uniform_1_i32(Some(&loc), 0);
+            }
+            self.draw_fullscreen();
+        }
+    }
+
+    pub fn shader_root(&self) -> &Path {
+        &self.shader_root
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum GlassAppearance {
+    Default,
+    Dark,
+    Clear,
+    Tinted,
+}
+
+impl GlassAppearance {
+    pub fn params(self) -> (f32, f32, f32, [f32; 3], f32) {
+        match self {
+            GlassAppearance::Default => (0.12, 0.022, 1.05, [0.0, 0.0, 0.0], 1.0),
+            GlassAppearance::Dark => (0.18, 0.018, 0.95, [0.05, 0.06, 0.12], 0.85),
+            GlassAppearance::Clear => (0.08, 0.035, 1.12, [0.2, 0.35, 0.55], 1.1),
+            GlassAppearance::Tinted => (0.14, 0.025, 1.0, [0.35, 0.15, 0.55], 0.95),
+        }
+    }
+}
+
+fn set_tex_rect(gl: &glow::Context, prog: glow::Program, panel: [f32; 4], uv: [f32; 4]) {
+    set_screen_panel(gl, prog, [0.0, 0.0, W, H], panel);
+    set_uniform_f4(gl, prog, "u_uvrect", uv);
+}
+
+fn set_screen_panel(gl: &glow::Context, prog: glow::Program, screen: [f32; 4], panel: [f32; 4]) {
+    set_uniform_f4(gl, prog, "u_screen", screen);
+    set_uniform_f4(gl, prog, "u_panel", panel);
+}
+
+fn set_uniform_f1(gl: &glow::Context, prog: glow::Program, name: &str, v: f32) {
+    if let Some(loc) = uniform_location(gl, prog, name) {
+        unsafe { gl.uniform_1_f32(Some(&loc), v) };
+    }
+}
+
+fn set_uniform_f3(gl: &glow::Context, prog: glow::Program, name: &str, v: [f32; 3]) {
+    if let Some(loc) = uniform_location(gl, prog, name) {
+        unsafe { gl.uniform_3_f32(Some(&loc), v[0], v[1], v[2]) };
+    }
+}
+
+fn set_uniform_f4(gl: &glow::Context, prog: glow::Program, name: &str, v: [f32; 4]) {
+    if let Some(loc) = uniform_location(gl, prog, name) {
+        unsafe { gl.uniform_4_f32(Some(&loc), v[0], v[1], v[2], v[3]) };
+    }
+}
+
+unsafe fn blur_pass(
+    gl: &glow::Context,
+    prog: glow::Program,
+    tex: glow::Texture,
+    w: i32,
+    h: i32,
+    dx: f32,
+    dy: f32,
+) {
+    gl.use_program(Some(prog));
+    if let Some(loc) = uniform_location(gl, prog, "u_tex") {
+        gl.uniform_1_i32(Some(&loc), 0);
+    }
+    if let Some(loc) = uniform_location(gl, prog, "u_texel") {
+        gl.uniform_2_f32(Some(&loc), 1.0 / w as f32, 1.0 / h as f32);
+    }
+    if let Some(loc) = uniform_location(gl, prog, "u_dir") {
+        gl.uniform_2_f32(Some(&loc), dx, dy);
+    }
+    gl.active_texture(glow::TEXTURE0);
+    gl.bind_texture(glow::TEXTURE_2D, Some(tex));
+}
+
+fn upload_rgba(gl: &glow::Context, w: i32, h: i32, data: &[u8]) -> Result<glow::Texture, String> {
+    unsafe {
+        let tex = gl.create_texture().map_err(|e| e.to_string())?;
+        gl.bind_texture(glow::TEXTURE_2D, Some(tex));
+        gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, glow::LINEAR as i32);
+        gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAG_FILTER, glow::LINEAR as i32);
+        gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE as i32);
+        gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE as i32);
+        gl.tex_image_2d(
+            glow::TEXTURE_2D,
+            0,
+            glow::RGBA as i32,
+            w,
+            h,
+            0,
+            glow::RGBA,
+            glow::UNSIGNED_BYTE,
+            glow::PixelUnpackData::Slice(Some(data)),
+        );
+        Ok(tex)
+    }
+}
+
+fn empty_tex(gl: &glow::Context, w: i32, h: i32) -> Result<glow::Texture, String> {
+    upload_rgba(gl, w, h, &vec![0u8; (w * h * 4) as usize])
+}
+
+fn fbo_with_tex(gl: &glow::Context, tex: glow::Texture) -> Result<glow::Framebuffer, String> {
+    unsafe {
+        let fbo = gl.create_framebuffer().map_err(|e| e.to_string())?;
+        gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
+        gl.framebuffer_texture_2d(
+            glow::FRAMEBUFFER,
+            glow::COLOR_ATTACHMENT0,
+            glow::TEXTURE_2D,
+            Some(tex),
+            0,
+        );
+        if gl.check_framebuffer_status(glow::FRAMEBUFFER) != glow::FRAMEBUFFER_COMPLETE {
+            return Err("incomplete fbo".into());
+        }
+        gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+        Ok(fbo)
+    }
+}
+
+fn generate_wallpaper() -> Vec<u8> {
+    let w = W as usize;
+    let h = H as usize;
+    let mut out = vec![0u8; w * h * 4];
+    for y in 0..h {
+        for x in 0..w {
+            let t = y as f32 / h as f32;
+            let u = x as f32 / w as f32;
+            let r = 0.12 + 0.25 * (1.0 - t) + 0.08 * (u * 3.1415).sin();
+            let g = 0.18 + 0.35 * (1.0 - t * 0.8);
+            let b = 0.45 + 0.25 * t + 0.1 * (u * 6.28).cos();
+            let i = (y * w + x) * 4;
+            out[i] = (r * 255.0) as u8;
+            out[i + 1] = (g * 255.0) as u8;
+            out[i + 2] = (b * 255.0) as u8;
+            out[i + 3] = 255;
+        }
+    }
+    out
+}
+
+fn bake_glyphs_atlas() -> Vec<u8> {
+    let w = 256usize;
+    let h = 64usize;
+    let mut buf = vec![0u8; w * h * 4];
+    draw_wifi(&mut buf, w, h, 0);
+    draw_cell(&mut buf, w, h, 1);
+    draw_battery(&mut buf, w, h, 2);
+    draw_lock(&mut buf, w, h, 3);
+    buf
+}
+
+fn bake_icon_atlas() -> Vec<u8> {
+    let size = 512usize;
+    let cell = 128usize;
+    let mut buf = vec![0u8; size * size * 4];
+    let hues: [(f32, f32, f32); 8] = [
+        (0.95, 0.35, 0.32),
+        (0.25, 0.55, 0.98),
+        (0.32, 0.78, 0.45),
+        (0.98, 0.72, 0.22),
+        (0.62, 0.42, 0.92),
+        (0.98, 0.42, 0.62),
+        (0.28, 0.82, 0.88),
+        (0.55, 0.55, 0.58),
+    ];
+    for idx in 0..8 {
+        let col = idx % 4;
+        let row = idx / 4;
+        let ox = col * cell;
+        let oy = row * cell;
+        let (r, g, b) = hues[idx];
+        for y in 0..cell {
+            for x in 0..cell {
+                let cx = x as f32 - cell as f32 * 0.5;
+                let cy = y as f32 - cell as f32 * 0.5;
+                let dist = (cx * cx + cy * cy).sqrt() / (cell as f32 * 0.48);
+                let rim = (1.0 - dist).max(0.0);
+                let gloss = ((cy / cell as f32 + 0.35) * 1.2).clamp(0.0, 1.0);
+                let i = ((oy + y) * size + ox + x) * 4;
+                buf[i] = ((r * rim + gloss * 0.35) * 255.0) as u8;
+                buf[i + 1] = ((g * rim + gloss * 0.35) * 255.0) as u8;
+                buf[i + 2] = ((b * rim + gloss * 0.4) * 255.0) as u8;
+                buf[i + 3] = (rim * 255.0) as u8;
+            }
+        }
+    }
+    buf
+}
+
+fn draw_wifi(buf: &mut [u8], atlas_w: usize, atlas_h: usize, slot: usize) {
+    let ox = slot * 64;
+    stroke_arc(buf, atlas_w, atlas_h, ox + 32, 40, 18.0, 0.4, 1.2);
+    stroke_arc(buf, atlas_w, atlas_h, ox + 32, 40, 12.0, 0.5, 1.2);
+    stroke_arc(buf, atlas_w, atlas_h, ox + 32, 40, 6.0, 0.6, 1.2);
+    fill_dot(buf, atlas_w, ox + 32, 44, 3);
+}
+
+fn draw_cell(buf: &mut [u8], atlas_w: usize, _h: usize, slot: usize) {
+    let ox = slot * 64 + 14;
+    for i in 0..4 {
+        let bh = 8 + i * 6;
+        fill_rect(buf, atlas_w, ox + i * 10, 48 - bh, 6, bh);
+    }
+}
+
+fn draw_battery(buf: &mut [u8], atlas_w: usize, _h: usize, slot: usize) {
+    let ox = slot * 64 + 12;
+    stroke_rect(buf, atlas_w, ox, 22, 36, 18, 2);
+    fill_rect(buf, atlas_w, ox + 38, 28, 4, 8);
+    fill_rect(buf, atlas_w, ox + 4, 26, 28, 10);
+}
+
+fn draw_lock(buf: &mut [u8], atlas_w: usize, _h: usize, slot: usize) {
+    let ox = slot * 64 + 20;
+    stroke_arc(buf, atlas_w, 64, ox + 12, 30, 10.0, 0.0, std::f32::consts::PI);
+    fill_rect(buf, atlas_w, ox, 32, 24, 18);
+}
+
+fn fill_rect(buf: &mut [u8], w: usize, x: usize, y: usize, rw: usize, rh: usize) {
+    for yy in y..y + rh {
+        for xx in x..x + rw {
+            put(buf, w, xx, yy, 255, 255, 255, 255);
+        }
+    }
+}
+
+fn stroke_rect(buf: &mut [u8], w: usize, x: usize, y: usize, rw: usize, rh: usize, t: usize) {
+    for i in 0..t {
+        for xx in x..x + rw {
+            put(buf, w, xx, y + i, 255, 255, 255, 255);
+            put(buf, w, xx, y + rh - 1 - i, 255, 255, 255, 255);
+        }
+        for yy in y..y + rh {
+            put(buf, w, x + i, yy, 255, 255, 255, 255);
+            put(buf, w, x + rw - 1 - i, yy, 255, 255, 255, 255);
+        }
+    }
+}
+
+fn fill_dot(buf: &mut [u8], w: usize, cx: usize, cy: usize, r: usize) {
+    for y in cy.saturating_sub(r)..=cy + r {
+        for x in cx.saturating_sub(r)..=cx + r {
+            if (x as i32 - cx as i32).pow(2) + (y as i32 - cy as i32).pow(2) <= (r * r) as i32 {
+                put(buf, w, x, y, 255, 255, 255, 255);
+            }
+        }
+    }
+}
+
+fn stroke_arc(buf: &mut [u8], w: usize, _h: usize, cx: usize, cy: usize, radius: f32, a0: f32, a1: f32) {
+    let steps = 48;
+    for s in 0..steps {
+        let t = a0 + (a1 - a0) * s as f32 / steps as f32;
+        let x = cx as f32 + t.cos() * radius;
+        let y = cy as f32 - t.sin() * radius;
+        put(buf, w, x as usize, y as usize, 255, 255, 255, 255);
+        put(buf, w, x as usize + 1, y as usize, 255, 255, 255, 255);
+    }
+}
+
+fn put(buf: &mut [u8], w: usize, x: usize, y: usize, r: u8, g: u8, b: u8, a: u8) {
+    if x >= w {
+        return;
+    }
+    let i = (y * w + x) * 4;
+    if i + 3 >= buf.len() {
+        return;
+    }
+    buf[i] = r;
+    buf[i + 1] = g;
+    buf[i + 2] = b;
+    buf[i + 3] = a;
+}
