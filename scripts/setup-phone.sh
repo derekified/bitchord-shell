@@ -7,6 +7,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+# shellcheck source=bitchord-user-session.sh
+source "$SCRIPT_DIR/bitchord-user-session.sh"
 cd "$REPO_ROOT"
 
 DO_PULL=0
@@ -100,8 +102,15 @@ sudo \
 echo
 if [[ "$REPLACE_OMARCHY" -eq 1 ]]; then
   echo "==> Replace Omarchy shell at login"
-  "$SCRIPT_DIR/enable-bitchord-default-shell.sh" || true
-  "$SCRIPT_DIR/switch-from-omarchy.sh" || true
+  "$SCRIPT_DIR/enable-bitchord-default-shell.sh"
+  if bitchord_graphical_session_active 2>/dev/null || \
+     { source "$SCRIPT_DIR/bitchord-user-session.sh" && bitchord_graphical_session_active; }; then
+    "$SCRIPT_DIR/switch-from-omarchy.sh" || true
+  else
+    echo "Skipping live switch (no Wayland on this SSH session). After unlock on the phone:"
+    echo "  sudo bitchord-force-start.sh"
+    echo "  # or log out and back in"
+  fi
 fi
 
 echo "Done. Unlock the display (Wayland), then if needed:"
