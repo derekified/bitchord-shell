@@ -1,5 +1,7 @@
 # Install on your phone (SSH)
 
+**Omarchy Mobile already running?** See [docs/OMARCHY-MOBILE.md](./docs/OMARCHY-MOBILE.md) — stop `omarchy-launch-shell` / Quickshell, then `bitchord-switch-from-omarchy`.
+
 ## Lazy mode (one command)
 
 ```bash
