@@ -17,7 +17,7 @@ How to build/install native BitChord: **[docs/BITCHORD-NATIVE.md](./docs/BITCHOR
 
 ```bash
 ./scripts/fetch-bitchord-shell-install.sh --tarball ~/Downloads/bitchord-shell-aarch64.tar.gz
-# → ~/bitchord-install/  (bitchord-shell, scripts/, system/)
+# → ~/bitchord-shell/  (binary, scripts/, system/) — or clone the repo to ~/bitchord-shell
 ```
 
 **Wait for green CI on `main`**, then download from the job page it prints (Origin has no public API for job-output bytes yet):
@@ -40,36 +40,44 @@ Manual path: Origin → repo → **Settings → CI** → latest green **`build-a
 
 Build for **linuxArm64** on your machine (JDK 17, no Android SDK), or copy an existing `bitchord` binary plus its `lib/` tree if your build is relocatable.
 
-On the phone, use your **home directory** (not `/tmp`) — e.g. `~/bitchord-install`:
+On the phone, use **`~/bitchord-shell`** (same folder name as the GitHub repo):
 
 ```bash
 file bitchord   # ELF 64-bit ... ARM aarch64
-scp bitchord phone:~/bitchord-install/bitchord-native
+scp bitchord phone:~/bitchord-shell/bitchord-native
 # If your distribution uses a lib/ directory next to the binary, rsync that too.
 ```
 
 ## 3. Copy shell files to the phone
 
+Either clone on the device:
+
 ```bash
-# Laptop: shell tree is ~/bitchord-install after fetch-bitchord-shell-install.sh
-rsync -av ~/bitchord-install/ phone:~/bitchord-install/
+git clone https://github.com/derekified/bitchord-shell.git ~/bitchord-shell
+# add prebuilt aarch64 bitchord-shell binary into that folder
+```
+
+Or rsync from your laptop:
+
+```bash
+rsync -av ~/bitchord-shell/ phone:~/bitchord-shell/
 ```
 
 ## 4. Install over SSH (phone)
 
 ```bash
 ssh phone
-cd ~/bitchord-install
-sudo BITCHORD_SHELL_BIN="$HOME/bitchord-install/bitchord-shell" \
-     BITCHORD_NATIVE_BIN="$HOME/bitchord-install/bitchord-native" \
+cd ~/bitchord-shell
+sudo BITCHORD_SHELL_BIN="$HOME/bitchord-shell/bitchord-shell" \
+     BITCHORD_NATIVE_BIN="$HOME/bitchord-shell/bitchord-native" \
      ./scripts/install-on-phone.sh
 ```
 
 Shell only (testing chrome before player is ready):
 
 ```bash
-cd ~/bitchord-install
-sudo BITCHORD_SKIP_PLAYER=1 BITCHORD_SHELL_BIN="$HOME/bitchord-install/bitchord-shell" \
+cd ~/bitchord-shell
+sudo BITCHORD_SKIP_PLAYER=1 BITCHORD_SHELL_BIN="$HOME/bitchord-shell/bitchord-shell" \
      ./scripts/install-on-phone.sh
 ```
 

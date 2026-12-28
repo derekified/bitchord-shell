@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fully prepare ~/bitchord-install from Origin CI or a local tarball.
+# Fully prepare ~/bitchord-shell from Origin CI or a local tarball.
 #
 #   # After you download from Origin → Settings → CI → build-aarch64:
 #   ./scripts/fetch-bitchord-shell-install.sh --tarball ~/Downloads/bitchord-shell-aarch64.tar.gz
@@ -18,7 +18,7 @@ NAME="${ORIGIN_REPO#*/}"
 BRANCH="${BITCHORD_CI_BRANCH:-main}"
 JOB="${BITCHORD_CI_JOB:-build-aarch64}"
 ARTIFACT="dist/bitchord-shell-aarch64.tar.gz"
-INSTALL_DIR="${BITCHORD_INSTALL_DIR:-$HOME/bitchord-install}"
+INSTALL_DIR="${BITCHORD_INSTALL_DIR:-$HOME/bitchord-shell}"
 ORIGIN_WEB="https://origin.cursor.com/${OWNER}/${NAME}"
 
 usage() {

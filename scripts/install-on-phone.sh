@@ -143,7 +143,7 @@ cat <<MSG
 Installed (native Linux — no Android).
 
 Install tree was: $REPO_ROOT
-(On the phone this is usually ~/bitchord-install — not /tmp.)
+(On the phone this is usually ~/bitchord-shell — same name as the repo.)
 
 Stopped any previous bitchord-shell / bitchord player and force-started systemd units.
 UI still needs an active Wayland session (unlock the phone display).
