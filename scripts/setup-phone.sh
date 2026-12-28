@@ -19,6 +19,7 @@ for arg in "$@"; do
     --pull) DO_PULL=1 ;;
     --with-player) REQUIRE_PLAYER=1 ;;
     --replace-omarchy) REPLACE_OMARCHY=1 ;;
+    --remove-omarchy-shell) REPLACE_OMARCHY=1 ;;
     -h|--help)
       sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
@@ -101,8 +102,8 @@ sudo \
 
 echo
 if [[ "$REPLACE_OMARCHY" -eq 1 ]]; then
-  echo "==> Replace Omarchy shell at login"
-  "$SCRIPT_DIR/enable-bitchord-default-shell.sh"
+  echo "==> Remove Omarchy mobile shell UI (keep BitChord)"
+  "$SCRIPT_DIR/remove-omarchy-mobile-shell.sh" || "$SCRIPT_DIR/enable-bitchord-default-shell.sh"
   if bitchord_graphical_session_active 2>/dev/null || \
      { source "$SCRIPT_DIR/bitchord-user-session.sh" && bitchord_graphical_session_active; }; then
     "$SCRIPT_DIR/switch-from-omarchy.sh" || true

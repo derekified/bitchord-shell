@@ -126,6 +126,8 @@ install -Dm755 "$REPO_ROOT/scripts/bitchord-user-session.sh" /usr/local/bin/bitc
 install -Dm755 "$REPO_ROOT/scripts/bitchord-user-start.sh" /usr/local/bin/bitchord-user-start.sh
 install -Dm755 "$REPO_ROOT/scripts/enable-bitchord-default-shell.sh" /usr/local/bin/enable-bitchord-default-shell.sh
 install -Dm755 "$REPO_ROOT/scripts/omarchy-launch-shell-stub" /usr/local/bin/omarchy-launch-shell-stub
+install -Dm755 "$REPO_ROOT/scripts/omarchy-restart-shell-stub" /usr/local/bin/omarchy-restart-shell-stub
+install -Dm755 "$REPO_ROOT/scripts/remove-omarchy-mobile-shell.sh" /usr/local/bin/bitchord-remove-omarchy-shell
 install -Dm755 "$REPO_ROOT/scripts/extract-deb-icons.sh" /usr/local/bin/bitchord-extract-deb-icons.sh
 install -Dm644 "$REPO_ROOT/system/bitchord-shell.service" /etc/systemd/system/bitchord-shell.service
 install -Dm644 "$REPO_ROOT/system/bitchord-sync.service" /etc/systemd/system/bitchord-sync.service

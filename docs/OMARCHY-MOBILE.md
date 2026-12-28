@@ -1,5 +1,19 @@
 # Omarchy / Omamobile → BitChord shell
 
+## Remove Omarchy mobile shell (keep BitChord)
+
+This **does not** uninstall Omarchy Mobile or `omamobile-shell` packages. It only stops **Quickshell** and makes **BitChord** the thing `omarchy-launch-shell` starts.
+
+```bash
+cd ~/bitchord-shell
+git pull
+./scripts/remove-omarchy-mobile-shell.sh
+```
+
+Then **log out / log in** (or `sudo reboot`).
+
+Same script: `bitchord-remove-omarchy-shell` after `install-on-phone.sh`.
+
 **Do not stop Hyprland.** BitChord is a Wayland client on the same compositor Omarchy Mobile already runs.
 
 Omarchy’s phone UI is **Quickshell**, started by **`omarchy-launch-shell`**, which **restarts** the shell if it exits. You must stop the **supervisor**, not only `quickshell`.
