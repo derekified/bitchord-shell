@@ -1,117 +1,70 @@
-# Install on your phone (SSH, no Rust on device)
+# Install on your phone (SSH, no Rust build on device)
 
-Repo (Origin): **https://origin.cursor.com/doruk-aydin/tmp-515682d61ebf5f49**
+Origin repo: **https://origin.cursor.com/doruk-aydin/tmp-515682d61ebf5f49**
 
-You only run **pacman** and a **prebuilt aarch64 binary** on the phone. Origin CI builds the tarball on every push to `main`.
+You need **two** prebuilt **aarch64** binaries on the phone:
 
-## 1. Download the build (laptop or desktop — not the phone)
+| Binary | What it is |
+|--------|------------|
+| `bitchord-shell` | This repo — status bar + Wi‑Fi/BT settings (Origin CI tarball) |
+| `bitchord` | **Native Linux** BitChord player from [TeamBitChord/BitChord](https://github.com/TeamBitChord/BitChord) — **not** Android, **not** Waydroid |
 
-### Option A — Origin CI (recommended)
+How to build/install native BitChord: **[docs/BITCHORD-NATIVE.md](./docs/BITCHORD-NATIVE.md)**
 
-1. Open the repo on Origin → **Settings → CI** (or the latest push run on `main`).
-2. Open the **`build-aarch64`** job for a green run.
-3. Download the job output **`dist/bitchord-shell-aarch64.tar.gz`** from the job page (Outputs / artifacts section).
+## 1. Download shell tarball (laptop)
 
-From the CLI while a PR is open:
-
-```bash
-origin pr checks --watch
-origin pr checks --log build-aarch64
-```
-
-Push runs show the same job under **Settings → CI**.
-
-Unpack on your laptop:
+Origin → repo → **Settings → CI** → job **`build-aarch64`** → download `dist/bitchord-shell-aarch64.tar.gz`
 
 ```bash
-mkdir bitchord-install && tar -xzf bitchord-shell-aarch64.tar.gz -C bitchord-install
-# bitchord-install/bitchord-shell, scripts/, system/
+mkdir shell-install && tar -xzf bitchord-shell-aarch64.tar.gz -C shell-install
 ```
 
-### Option B — Copy a binary someone already built
+## 2. Get native `bitchord` (laptop → phone)
+
+Build for **linuxArm64** on your machine (JDK 17, no Android SDK), or copy an existing `bitchord` binary plus its `lib/` tree if your build is relocatable.
 
 ```bash
-file bitchord-shell   # must say: ELF 64-bit ... ARM aarch64
-scp bitchord-shell phone:/tmp/bitchord-shell
+file bitchord   # ELF 64-bit ... ARM aarch64
+scp bitchord phone:/tmp/bitchord-native
+# If your distribution uses a lib/ directory next to the binary, rsync that too.
 ```
 
-You still need `scripts/` and `system/` from the repo or tarball for `install-on-phone.sh`.
-
-## 2. Copy to the phone over SSH
+## 3. Copy shell files to the phone
 
 ```bash
-# From unpacked tarball or git checkout:
-rsync -av bitchord-install/ phone:/tmp/bitchord-install/
-# or
-rsync -av --exclude target --exclude .git ./ phone:/tmp/bitchord-install/
+rsync -av shell-install/ phone:/tmp/bitchord-install/
 ```
 
-## 3. Install on the phone (SSH session)
+## 4. Install over SSH (phone)
 
 ```bash
 ssh phone
 cd /tmp/bitchord-install
-sudo BITCHORD_SHELL_BIN=/tmp/bitchord-install/bitchord-shell ./scripts/install-on-phone.sh
+sudo BITCHORD_SHELL_BIN=/tmp/bitchord-install/bitchord-shell \
+     BITCHORD_NATIVE_BIN=/tmp/bitchord-native \
+     ./scripts/install-on-phone.sh
 ```
 
-Settings-only (no Waydroid yet):
+Shell only (testing chrome before player is ready):
 
 ```bash
-sudo BITCHORD_SKIP_WAYDROID=1 BITCHORD_SHELL_BIN=/tmp/bitchord-install/bitchord-shell ./scripts/install-on-phone.sh
+sudo BITCHORD_SKIP_PLAYER=1 BITCHORD_SHELL_BIN=/tmp/bitchord-install/bitchord-shell ./scripts/install-on-phone.sh
 ```
 
-Optional status icons (extract `.deb` on laptop, rsync folder to phone):
+Edit `/etc/bitchord/player.env` for your Wayland session (`XDG_RUNTIME_DIR`, `WAYLAND_DISPLAY`), then:
 
 ```bash
-./scripts/extract-deb-icons.sh /path/to/theme.deb ./status-icons
-rsync -av ./status-icons/ phone:/tmp/status-icons/
-ssh phone 'cd /tmp/bitchord-install && sudo BITCHORD_SHELL_BIN=/tmp/bitchord-install/bitchord-shell BITCHORD_STATUS_ICONS_SRC=/tmp/status-icons ./scripts/install-on-phone.sh'
+sudo systemctl enable --now bitchord-player.service bitchord-shell.service
 ```
 
-## 4. BitChord + Waydroid
+## Mac music drop
 
-1. Complete Waydroid setup on OrchardLinux (`waydroid init`, install images per your device wiki).
-2. Install BitChord APK (`com.music.bitchord`) into Waydroid.
-3. In BitChord → **Local library**: `/var/lib/bitchord/Music/Library`
-4. Enable services:
-
-```bash
-sudo systemctl enable --now bitchord-waydroid.service bitchord-shell.service bitchord-sync.service
-export SDL_VIDEODRIVER=wayland
-```
-
-## 5. Mac → phone music
-
-```bash
-sudo smbpasswd -a bitchord   # on phone, once
-```
-
-macOS: **Finder → Connect to Server** → `smb://PHONE_HOSTNAME/bitchord-inbox`
-
-## 6. Verify
-
-```bash
-systemctl status bitchord-shell bitchord-sync
-nmcli radio wifi
-bluetoothctl show
-```
-
-Tap the **status bar** or swipe down from the top to open Wi‑Fi / Bluetooth settings.
+`smb://PHONE/bitchord-inbox` — `sudo smbpasswd -a bitchord` once on the phone.
 
 ## Troubleshooting
 
 | Issue | Fix |
 |--------|-----|
-| `Exec format error` | Wrong arch — use the **`build-aarch64`** CI artifact, not an x86_64 build. |
-| No CI job yet | Push to `main`; config is `origin.ci.ts`. |
-| Wi‑Fi list empty | `sudo systemctl start NetworkManager` — lists come from real `nmcli`. |
-| No BitChord UI | Waydroid running + APK installed + `bitchord-waydroid.service`. |
-
-## Clone repo (Origin)
-
-```bash
-git clone https://origin.cursor.com/doruk-aydin/tmp-515682d61ebf5f49.git
-cd tmp-515682d61ebf5f49
-```
-
-Rename the repo in the Origin UI when you are ready (e.g. `bitchord-shell`); update clone URLs accordingly.
+| Wrong arch | Both binaries must be **aarch64**. |
+| “missing executable bitchord” | Install native Linux build; see `docs/BITCHORD-NATIVE.md`. |
+| No UI | Player is **native** `bitchord`, not an APK. Check `journalctl -u bitchord-player`. |

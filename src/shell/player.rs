@@ -1,7 +1,7 @@
 use crate::layout::{H, W};
 use crate::render::Renderer;
 
-/// BitChord renders in the layer below the shell (Waydroid / SurfaceFlinger).
+/// Native BitChord (Compose on Wayland) renders in the layer below the shell.
 /// The shell only composites status chrome on top in player mode.
 pub fn draw_player_passthrough(r: &Renderer) {
     let alpha = std::env::var("BITCHORD_SHELL_PREVIEW")
@@ -13,7 +13,7 @@ pub fn draw_player_passthrough(r: &Renderer) {
         r.draw_text_centered(
             W * 0.5,
             H * 0.5 + 18.0,
-            "Fullscreen surface via Waydroid",
+            "Native Linux BitChord (fullscreen)",
             15.0,
         );
     }

@@ -1,7 +1,7 @@
 [Unit]
 Description=BitChord OS shell chrome (status bar + settings)
-After=bitchord-waydroid.service
-Requires=bitchord-waydroid.service
+After=bitchord-player.service graphical.target
+Wants=bitchord-player.service
 
 [Service]
 Type=simple

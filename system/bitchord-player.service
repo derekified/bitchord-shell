@@ -1,0 +1,15 @@
+[Unit]
+Description=BitChord native Linux player (fullscreen)
+After=network-online.target sound.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=bitchord
+Group=bitchord
+EnvironmentFile=-/etc/bitchord/player.env
+ExecStart=/usr/local/bin/bitchord-launch-native.sh
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
