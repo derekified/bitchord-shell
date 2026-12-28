@@ -9,7 +9,7 @@ pub struct TextEngine {
 impl TextEngine {
     pub fn new(gl: Rc<glow::Context>) -> Self {
         let data = build_font_atlas();
-        let atlas = upload_atlas(&gl, 640, 64, &data);
+        let atlas = upload_atlas(&gl, 1280, 128, &data);
         Self { atlas, gl }
     }
 
@@ -33,8 +33,8 @@ impl TextEngine {
                 cx += cell * 0.35;
                 continue;
             }
-            let u0 = (idx as f32 * 32.0) / 640.0;
-            let u1 = u0 + 32.0 / 640.0;
+            let u0 = (idx as f32 * 64.0) / 1280.0;
+            let u1 = u0 + 64.0 / 1280.0;
             draw(self.atlas, cx, y, cell, size, [u0, 0.0, u1, 1.0]);
             cx += cell;
         }
@@ -56,21 +56,21 @@ fn char_index(ch: char) -> i32 {
 }
 
 fn build_font_atlas() -> Vec<u8> {
-    let w = 640usize;
-    let h = 64usize;
+    let w = 1280usize;
+    let h = 128usize;
     let mut buf = vec![0u8; w * h * 4];
     for slot in 0..10 {
-        draw_digit(&mut buf, w, slot * 32, slot);
+        draw_digit(&mut buf, w, slot * 64, slot);
     }
-    draw_colon(&mut buf, w, 10 * 32);
+    draw_colon(&mut buf, w, 10 * 64);
     for (i, ch) in (b'A'..=b'Z').enumerate() {
-        draw_letter(&mut buf, w, (11 + i) * 32, ch);
+        draw_letter(&mut buf, w, (11 + i) * 64, ch);
     }
     buf
 }
 
 fn draw_letter(buf: &mut [u8], w: usize, ox: usize, _ch: u8) {
-    fill(buf, w, ox + 10, 14, 12, 36);
+    fill(buf, w, ox + 20, 28, 24, 72);
 }
 
 fn draw_digit(buf: &mut [u8], w: usize, ox: usize, d: usize) {
@@ -90,15 +90,15 @@ fn draw_digit(buf: &mut [u8], w: usize, ox: usize, d: usize) {
     for (row, bits) in pat.iter().enumerate() {
         for col in 0..3 {
             if (bits >> (2 - col)) & 1 == 1 {
-                fill(buf, w, ox + 8 + col * 6, 12 + row * 8, 5, 6);
+                fill(buf, w, ox + 16 + col * 12, 24 + row * 16, 10, 12);
             }
         }
     }
 }
 
 fn draw_colon(buf: &mut [u8], w: usize, ox: usize) {
-    fill(buf, w, ox + 14, 20, 4, 4);
-    fill(buf, w, ox + 14, 36, 4, 4);
+    fill(buf, w, ox + 28, 40, 8, 8);
+    fill(buf, w, ox + 28, 72, 8, 8);
 }
 
 fn fill(buf: &mut [u8], w: usize, x: usize, y: usize, rw: usize, rh: usize) {

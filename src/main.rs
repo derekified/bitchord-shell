@@ -41,7 +41,7 @@ fn run() -> Result<(), String> {
     }
     log::info(format!("bitchord-shell {}", env!("CARGO_PKG_VERSION")));
     log::log_display_env();
-    let scale = parse_scale();
+    let mut scale = parse_scale();
     configure_sdl_kiosk_hints();
     let sdl = sdl2::init().map_err(|e| e.to_string())?;
     log::info(format!(
@@ -66,6 +66,12 @@ fn run() -> Result<(), String> {
 
     let (dw, dh) = window.drawable_size();
     let (lw, lh) = window.size();
+    if !std::env::args().any(|a| a.starts_with("--scale=")) {
+        let auto = (dw as f32 / lw.max(1) as f32).max(dh as f32 / lh.max(1) as f32);
+        if auto > 1.05 {
+            scale = auto;
+        }
+    }
     log::info(format!(
         "window logical={lw}x{lh} drawable={dw}x{dh} scale={scale}"
     ));
@@ -114,7 +120,7 @@ fn run() -> Result<(), String> {
                     app.mode = app::ShellMode::SettingsMenu;
                 }
                 Event::MouseButtonDown { x, y, .. } => {
-                    let (sx, sy) = to_logical(x as f32, y as f32, scale);
+                    let (sx, sy) = to_design(x as f32, y as f32, dw, dh);
                     app.touch.begin(0, sx, sy);
                     app.handle_tap(sx, sy);
                 }
@@ -124,7 +130,7 @@ fn run() -> Result<(), String> {
                 }
                 Event::MouseMotion { x, y, .. } => {
                     if app.touch.active {
-                        let (sx, sy) = to_logical(x as f32, y as f32, scale);
+                        let (sx, sy) = to_design(x as f32, y as f32, dw, dh);
                         app.handle_touch_move(sx, sy);
                     }
                 }
@@ -172,8 +178,10 @@ fn run_screenshot(path: PathBuf) -> Result<(), String> {
     let gl_attr = video.gl_attr();
     gl_attr.set_context_profile(GLProfile::GLES);
     gl_attr.set_context_version(3, 0);
+    let shot_w = (W * 2.0) as u32;
+    let shot_h = (H * 2.0) as u32;
     let window = video
-        .window("BitChord Shell", W as u32, H as u32)
+        .window("BitChord Shell", shot_w, shot_h)
         .hidden()
         .opengl()
         .build()
@@ -182,13 +190,15 @@ fn run_screenshot(path: PathBuf) -> Result<(), String> {
     let gl = Rc::new(unsafe {
         glow::Context::from_loader_function(|s| video.gl_get_proc_address(s) as *const _)
     });
-    let renderer = render::Renderer::new(gl, shader_dir())?;
+    let mut renderer = render::Renderer::new(gl, shader_dir())?;
+    renderer.set_framebuffer_size(shot_w, shot_h);
     let mut app = App::new();
     app.render(&renderer);
     window.gl_swap_window();
     let rgba = renderer.read_framebuffer_rgba()?;
+    let (rw, rh) = renderer.fb_size();
     let img =
-        image::RgbaImage::from_raw(W as u32, H as u32, rgba).ok_or("framebuffer size mismatch")?;
+        image::RgbaImage::from_raw(rw, rh, rgba).ok_or("framebuffer size mismatch")?;
     img.save(&path).map_err(|e| e.to_string())?;
     eprintln!("wrote {}", path.display());
     Ok(())
@@ -258,8 +268,11 @@ fn parse_scale() -> f32 {
         .clamp(0.5_f32, 3.0_f32)
 }
 
-fn to_logical(x: f32, y: f32, scale: f32) -> (f32, f32) {
-    (x / scale, y / scale)
+fn to_design(x: f32, y: f32, dw: u32, dh: u32) -> (f32, f32) {
+    (
+        x * W / dw.max(1) as f32,
+        y * H / dh.max(1) as f32,
+    )
 }
 
 fn shader_dir() -> PathBuf {

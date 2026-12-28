@@ -7,7 +7,10 @@ cargo build --release --locked
 cargo test --locked 2>/dev/null || true
 ./target/release/bitchord-shell --version
 BITCHORD_SHELL_PREVIEW=1 ./target/release/bitchord-shell --self-test
+./target/release/bitchord-shell --screenshot=/tmp/bitchord-shell.png
 ```
+
+On a phone, the shell regenerates the wallpaper and blur chain at **native drawable resolution** (up to 2160px wide) so GLES is not upscaling a 750×1334 texture. Touch/mouse coords use drawable size, not `--scale`.
 
 ## Cross-build (same as CI)
 

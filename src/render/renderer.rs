@@ -26,15 +26,53 @@ pub struct Renderer {
     icon_tex: glow::Texture,
     pub qw: i32,
     pub qh: i32,
+    wall_w: i32,
+    wall_h: i32,
     fb_w: i32,
     fb_h: i32,
     pub text: RefCell<TextEngine>,
 }
 
+const MAX_WALL_DIM: i32 = 2160;
+
+impl Renderer {
+    fn sx(&self) -> f32 {
+        self.fb_w as f32 / W
+    }
+
+    fn sy(&self) -> f32 {
+        self.fb_h as f32 / H
+    }
+
+    fn screen_fb(&self) -> [f32; 4] {
+        [0.0, 0.0, self.fb_w as f32, self.fb_h as f32]
+    }
+
+    fn panel_fb(&self, logical: [f32; 4]) -> [f32; 4] {
+        [
+            logical[0] * self.sx(),
+            logical[1] * self.sy(),
+            logical[2] * self.sx(),
+            logical[3] * self.sy(),
+        ]
+    }
+
+    fn bind_screen_panel(&self, prog: glow::Program, logical: [f32; 4]) {
+        set_screen_panel(
+            &self.gl,
+            prog,
+            self.screen_fb(),
+            self.panel_fb(logical),
+        );
+    }
+}
+
 impl Renderer {
     pub fn new(gl: Rc<glow::Context>, shader_root: PathBuf) -> Result<Self, String> {
-        let qw = (W / 4.0) as i32;
-        let qh = (H / 4.0) as i32;
+        let wall_w = W as i32;
+        let wall_h = H as i32;
+        let qw = wall_w / 2;
+        let qh = wall_h / 2;
 
         let (quad_vao, quad_vbo) = unsafe {
             let vbo = gl.create_buffer().map_err(|e| format!("vbo: {e}"))?;
@@ -80,8 +118,8 @@ impl Renderer {
         )?;
         let prog_tex = prog_wall;
 
-        let wall_bytes = generate_wallpaper();
-        let wall_tex = upload_rgba(&gl, W as i32, H as i32, &wall_bytes)?;
+        let wall_bytes = generate_wallpaper(wall_w, wall_h);
+        let wall_tex = upload_rgba(&gl, wall_w, wall_h, &wall_bytes)?;
         let quarter_tex = empty_tex(&gl, qw, qh)?;
         let blur_tex = empty_tex(&gl, qw, qh)?;
         let quarter_fbo = fbo_with_tex(&gl, quarter_tex)?;
@@ -90,7 +128,7 @@ impl Renderer {
         if let Ok(dir) = std::env::var("BITCHORD_STATUS_ICONS") {
             load_deb_status_icons(&dir, &mut glyph_bytes);
         }
-        let glyph_tex = upload_rgba(&gl, 320, 64, &glyph_bytes)?;
+        let glyph_tex = upload_rgba(&gl, 640, 128, &glyph_bytes)?;
         let icon_bytes = bake_icon_atlas();
         let icon_tex = upload_rgba(&gl, 512, 512, &icon_bytes)?;
 
@@ -118,6 +156,8 @@ impl Renderer {
             icon_tex,
             qw,
             qh,
+            wall_w,
+            wall_h,
             text,
         })
     }
@@ -149,7 +189,7 @@ impl Renderer {
         let gl = &self.gl;
         unsafe {
             gl.use_program(Some(self.prog_rounded));
-            set_screen_panel(gl, self.prog_rounded, [0.0, 0.0, W, H], [x, y, w, h]);
+            self.bind_screen_panel(self.prog_rounded, [x, y, w, h]);
             set_uniform_f1(gl, self.prog_rounded, "u_corner", corner);
             set_uniform_f4(gl, self.prog_rounded, "u_color", color);
             self.draw_fullscreen();
@@ -184,7 +224,12 @@ impl Renderer {
             if let Some(loc) = uniform_location(gl, self.prog_wall, "u_tex") {
                 gl.uniform_1_i32(Some(&loc), 0);
             }
-            set_screen_panel(gl, self.prog_wall, [0.0, 0.0, W, H], [0.0, 0.0, W, H]);
+            set_screen_panel(
+                gl,
+                self.prog_wall,
+                [0.0, 0.0, self.wall_w as f32, self.wall_h as f32],
+                [0.0, 0.0, self.wall_w as f32, self.wall_h as f32],
+            );
             if let Some(loc) = uniform_location(gl, self.prog_wall, "u_uvrect") {
                 gl.uniform_4_f32(Some(&loc), 0.0, 0.0, 1.0, 1.0);
             }
@@ -218,9 +263,46 @@ impl Renderer {
         }
     }
 
+    pub fn fb_size(&self) -> (u32, u32) {
+        (self.fb_w as u32, self.fb_h as u32)
+    }
+
     pub fn set_framebuffer_size(&mut self, w: u32, h: u32) {
         self.fb_w = (w.max(1)) as i32;
         self.fb_h = (h.max(1)) as i32;
+        let tw = self.fb_w.clamp(W as i32, MAX_WALL_DIM);
+        let th = self.fb_h.clamp(H as i32, MAX_WALL_DIM * 2);
+        if tw != self.wall_w || th != self.wall_h {
+            if let Err(e) = self.resize_render_targets(tw, th) {
+                eprintln!("[bitchord-shell] render resize: {e}");
+            }
+        }
+    }
+
+    fn resize_render_targets(&mut self, tw: i32, th: i32) -> Result<(), String> {
+        let gl = &self.gl;
+        unsafe {
+            gl.delete_texture(self.wall_tex);
+            gl.delete_texture(self.quarter_tex);
+            gl.delete_texture(self.blur_tex);
+            gl.delete_framebuffer(self.quarter_fbo);
+            gl.delete_framebuffer(self.blur_fbo);
+        }
+        let wall_bytes = generate_wallpaper(tw, th);
+        self.wall_tex = upload_rgba(gl, tw, th, &wall_bytes)?;
+        self.wall_w = tw;
+        self.wall_h = th;
+        self.qw = (tw / 2).max(1);
+        self.qh = (th / 2).max(1);
+        self.quarter_tex = empty_tex(gl, self.qw, self.qh)?;
+        self.blur_tex = empty_tex(gl, self.qw, self.qh)?;
+        self.quarter_fbo = fbo_with_tex(gl, self.quarter_tex)?;
+        self.blur_fbo = fbo_with_tex(gl, self.blur_tex)?;
+        crate::log::info(format!(
+            "render targets {tw}x{th} (blur {}x{})",
+            self.qw, self.qh
+        ));
+        Ok(())
     }
 
     pub fn begin_frame(&self) {
@@ -239,7 +321,8 @@ impl Renderer {
         let gl = &self.gl;
         unsafe {
             gl.use_program(Some(self.prog_wall));
-            set_tex_rect(gl, self.prog_wall, [0.0, 0.0, W, H], [0.0, 0.0, 1.0, 1.0]);
+            self.bind_screen_panel(self.prog_wall, [0.0, 0.0, W, H]);
+            set_uniform_f4(gl, self.prog_wall, "u_uvrect", [0.0, 0.0, 1.0, 1.0]);
             gl.active_texture(glow::TEXTURE0);
             gl.bind_texture(glow::TEXTURE_2D, Some(self.wall_tex));
             self.draw_fullscreen();
@@ -260,7 +343,7 @@ impl Renderer {
         let gl = &self.gl;
         unsafe {
             gl.use_program(Some(self.prog_glass));
-            set_screen_panel(gl, self.prog_glass, [0.0, 0.0, W, H], [x, y, w, h]);
+            self.bind_screen_panel(self.prog_glass, [x, y, w, h]);
             set_uniform_f1(gl, self.prog_glass, "u_corner", corner);
             set_uniform_f1(gl, self.prog_glass, "u_glass_alpha", glass_alpha);
             set_uniform_f1(gl, self.prog_glass, "u_rim", rim);
@@ -287,7 +370,13 @@ impl Renderer {
         let gl = &self.gl;
         unsafe {
             gl.enable(glow::SCISSOR_TEST);
-            gl.scissor(x as i32, (H - y - h) as i32, w as i32, h as i32);
+            let p = self.panel_fb([x, y, w, h]);
+            gl.scissor(
+                p[0] as i32,
+                (self.fb_h as f32 - p[1] - p[3]) as i32,
+                p[2] as i32,
+                p[3] as i32,
+            );
             gl.use_program(Some(self.prog_solid));
             set_uniform_f4(gl, self.prog_solid, "u_color", color);
             self.draw_fullscreen();
@@ -296,9 +385,9 @@ impl Renderer {
     }
 
     pub fn draw_glyph(&self, glyph_index: usize, x: f32, y: f32, size: f32, alpha: f32) {
-        let atlas_w = 320.0_f32;
-        let u0 = (glyph_index as f32 * 64.0) / atlas_w;
-        let u1 = u0 + 64.0 / atlas_w;
+        let atlas_w = 640.0_f32;
+        let u0 = (glyph_index as f32 * 128.0) / atlas_w;
+        let u1 = u0 + 128.0 / atlas_w;
         self.draw_texture_region(self.glyph_tex, x, y, size, size, [u0, 0.0, u1, 1.0], alpha);
     }
 
@@ -330,7 +419,8 @@ impl Renderer {
         let gl = &self.gl;
         unsafe {
             gl.use_program(Some(self.prog_tex));
-            set_tex_rect(gl, self.prog_tex, [x, y, w, h], uv);
+            self.bind_screen_panel(self.prog_tex, [x, y, w, h]);
+            set_uniform_f4(gl, self.prog_tex, "u_uvrect", uv);
             gl.active_texture(glow::TEXTURE0);
             gl.bind_texture(glow::TEXTURE_2D, Some(tex));
             if let Some(loc) = uniform_location(gl, self.prog_tex, "u_tex") {
@@ -345,8 +435,8 @@ impl Renderer {
     }
 
     pub fn read_framebuffer_rgba(&self) -> Result<Vec<u8>, String> {
-        let w = W as i32;
-        let h = H as i32;
+        let w = self.fb_w;
+        let h = self.fb_h;
         let mut buf = vec![0u8; (w * h * 4) as usize];
         unsafe {
             self.gl.viewport(0, 0, w, h);
@@ -398,11 +488,6 @@ impl GlassAppearance {
             GlassAppearance::Tinted => (0.14, 0.025, 1.0, [0.35, 0.15, 0.55], 0.95),
         }
     }
-}
-
-fn set_tex_rect(gl: &glow::Context, prog: glow::Program, panel: [f32; 4], uv: [f32; 4]) {
-    set_screen_panel(gl, prog, [0.0, 0.0, W, H], panel);
-    set_uniform_f4(gl, prog, "u_uvrect", uv);
 }
 
 fn set_screen_panel(gl: &glow::Context, prog: glow::Program, screen: [f32; 4], panel: [f32; 4]) {
@@ -513,9 +598,9 @@ fn fbo_with_tex(gl: &glow::Context, tex: glow::Texture) -> Result<glow::Framebuf
     }
 }
 
-fn generate_wallpaper() -> Vec<u8> {
-    let w = W as usize;
-    let h = H as usize;
+fn generate_wallpaper(wall_w: i32, wall_h: i32) -> Vec<u8> {
+    let w = wall_w as usize;
+    let h = wall_h as usize;
     let mut out = vec![0u8; w * h * 4];
     for y in 0..h {
         for x in 0..w {
@@ -535,8 +620,8 @@ fn generate_wallpaper() -> Vec<u8> {
 }
 
 fn bake_glyphs_atlas() -> Vec<u8> {
-    let w = 320usize;
-    let h = 64usize;
+    let w = 640usize;
+    let h = 128usize;
     let mut buf = vec![0u8; w * h * 4];
     draw_wifi(&mut buf, w, h, 0);
     draw_cell(&mut buf, w, h, 1);
@@ -585,53 +670,53 @@ fn bake_icon_atlas() -> Vec<u8> {
 }
 
 fn draw_wifi(buf: &mut [u8], atlas_w: usize, atlas_h: usize, slot: usize) {
-    let ox = slot * 64;
-    stroke_arc(buf, atlas_w, atlas_h, ox + 32, 40, 18.0, 0.4, 1.2);
-    stroke_arc(buf, atlas_w, atlas_h, ox + 32, 40, 12.0, 0.5, 1.2);
-    stroke_arc(buf, atlas_w, atlas_h, ox + 32, 40, 6.0, 0.6, 1.2);
-    fill_dot(buf, atlas_w, ox + 32, 44, 3);
+    let ox = slot * 128;
+    stroke_arc(buf, atlas_w, atlas_h, ox + 64, 80, 36.0, 0.4, 1.2);
+    stroke_arc(buf, atlas_w, atlas_h, ox + 64, 80, 24.0, 0.5, 1.2);
+    stroke_arc(buf, atlas_w, atlas_h, ox + 64, 80, 12.0, 0.6, 1.2);
+    fill_dot(buf, atlas_w, ox + 64, 88, 6);
 }
 
 fn draw_cell(buf: &mut [u8], atlas_w: usize, _h: usize, slot: usize) {
-    let ox = slot * 64 + 14;
+    let ox = slot * 128 + 28;
     for i in 0..4 {
-        let bh = 8 + i * 6;
-        fill_rect(buf, atlas_w, ox + i * 10, 48 - bh, 6, bh);
+        let bh = 16 + i * 12;
+        fill_rect(buf, atlas_w, ox + i * 20, 96 - bh, 12, bh);
     }
 }
 
 fn draw_battery(buf: &mut [u8], atlas_w: usize, _h: usize, slot: usize) {
-    let ox = slot * 64 + 12;
-    stroke_rect(buf, atlas_w, ox, 22, 36, 18, 2);
-    fill_rect(buf, atlas_w, ox + 38, 28, 4, 8);
-    fill_rect(buf, atlas_w, ox + 4, 26, 28, 10);
+    let ox = slot * 128 + 24;
+    stroke_rect(buf, atlas_w, ox, 44, 72, 36, 4);
+    fill_rect(buf, atlas_w, ox + 76, 56, 8, 16);
+    fill_rect(buf, atlas_w, ox + 8, 52, 56, 20);
 }
 
 fn draw_lock(buf: &mut [u8], atlas_w: usize, _h: usize, slot: usize) {
-    let ox = slot * 64 + 20;
+    let ox = slot * 128 + 40;
     stroke_arc(
         buf,
         atlas_w,
-        64,
-        ox + 12,
-        30,
-        10.0,
+        128,
+        ox + 24,
+        60,
+        20.0,
         0.0,
         std::f32::consts::PI,
     );
-    fill_rect(buf, atlas_w, ox, 32, 24, 18);
+    fill_rect(buf, atlas_w, ox, 64, 48, 36);
 }
 
 fn draw_bluetooth_glyph(buf: &mut [u8], atlas_w: usize, _h: usize, slot: usize) {
-    let ox = slot * 64 + 32;
+    let ox = slot * 128 + 64;
     for i in 0..12 {
         let t = i as f32 / 12.0;
-        let y = 16 + (t * 32.0) as usize;
-        let w = 4 + (i % 3);
-        fill_rect(buf, atlas_w, ox - 6, y, w, 2);
-        fill_rect(buf, atlas_w, ox + 2, y, w, 2);
+        let y = 32 + (t * 64.0) as usize;
+        let w = 8 + (i % 3) * 2;
+        fill_rect(buf, atlas_w, ox - 12, y, w, 4);
+        fill_rect(buf, atlas_w, ox + 4, y, w, 4);
     }
-    fill_rect(buf, atlas_w, ox - 1, 18, 2, 28);
+    fill_rect(buf, atlas_w, ox - 2, 36, 4, 56);
 }
 
 fn fill_rect(buf: &mut [u8], w: usize, x: usize, y: usize, rw: usize, rh: usize) {
