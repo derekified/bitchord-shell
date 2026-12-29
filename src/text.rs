@@ -66,6 +66,21 @@ impl TextEngine {
       return g.clone();
     }
     let (metrics, bitmap) = self.font.rasterize(ch, px as f32);
+    if ch == ' ' || bitmap.is_empty() {
+      let slot = GlyphSlot {
+        u0: 0.0,
+        v0: 0.0,
+        u1: 0.0,
+        v1: 0.0,
+        advance: metrics.advance_width * size / px as f32,
+        bearing_x: 0.0,
+        bearing_y: 0.0,
+        width: 0.0,
+        height: 0.0,
+      };
+      self.cache.insert(key, slot.clone());
+      return slot;
+    }
     let gw = metrics.width.max(1);
     let gh = metrics.height.max(1);
     if self.pen_x + gw as u32 + 2 > self.atlas_w as u32 {
