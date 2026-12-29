@@ -132,6 +132,7 @@ install -Dm755 "$REPO_ROOT/scripts/omarchy-launch-shell-stub" /usr/local/bin/oma
 install -Dm755 "$REPO_ROOT/scripts/omarchy-restart-shell-stub" /usr/local/bin/omarchy-restart-shell-stub
 install -Dm755 "$REPO_ROOT/scripts/remove-omarchy-mobile-shell.sh" /usr/local/bin/bitchord-remove-omarchy-shell
 install -Dm755 "$REPO_ROOT/scripts/extract-deb-icons.sh" /usr/local/bin/bitchord-extract-deb-icons.sh
+install -Dm755 "$REPO_ROOT/scripts/extract-deb-assets.sh" /usr/local/bin/bitchord-extract-deb-assets.sh
 install -Dm644 "$REPO_ROOT/system/bitchord-shell.service" /etc/systemd/system/bitchord-shell.service
 install -Dm644 "$REPO_ROOT/system/bitchord-sync.service" /etc/systemd/system/bitchord-sync.service
 install -Dm644 "$REPO_ROOT/system/bitchord-player.service" /etc/systemd/system/bitchord-player.service
