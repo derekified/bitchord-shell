@@ -28,18 +28,23 @@ if [[ -n "$SESSION_USER" ]]; then
   SESSION_UID="$(id -u "$SESSION_USER" 2>/dev/null || true)"
 fi
 
-echo "==> Sync package databases (required on fresh images)"
-if ! pacman -Sy --noconfirm; then
-  echo "pacman sync failed. On the phone try:" >&2
-  echo "  sudo pacman -Syy" >&2
-  echo "  # if still 'could not find database', check /var/lib/pacman/sync/ and mirrorlist" >&2
-  exit 1
+PACKAGES=(sdl2 mesa libglvnd wayland networkmanager bluez bluez-utils samba curl)
+mapfile -t MISSING < <(pacman -T "${PACKAGES[@]}" || true)
+if [[ "${BITCHORD_SKIP_PACKAGES:-0}" == 1 ]]; then
+  echo "==> Skipping packages"
+  [[ ${#MISSING[@]} -eq 0 ]] || echo "Missing packages: ${MISSING[*]}" >&2
+elif [[ ${#MISSING[@]} -eq 0 ]]; then
+  echo "==> Packages already installed"
+else
+  echo "==> Installing missing packages: ${MISSING[*]}"
+  if ! pacman -Sy --noconfirm; then
+    echo "pacman sync failed. On the phone try:" >&2
+    echo "  sudo pacman -Syy" >&2
+    echo "  # if still 'could not find database', check /var/lib/pacman/sync/ and mirrorlist" >&2
+    exit 1
+  fi
+  pacman -S --needed --noconfirm "${MISSING[@]}"
 fi
-
-echo "==> Packages (no Rust, no Waydroid)"
-pacman -S --needed --noconfirm \
-  sdl2 mesa libglvnd wayland \
-  networkmanager bluez bluez-utils samba curl
 
 echo "==> bitchord-shell (chrome)"
 resolve_shell_bin() {

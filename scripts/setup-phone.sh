@@ -3,6 +3,7 @@
 #   cd ~/bitchord-shell && ./scripts/setup-phone.sh
 # Optional: --pull   git pull before setup
 #           --theme FILE.deb   extract icons and fonts from a theme .deb
+#           --skip-packages   never run pacman installs
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -14,16 +15,18 @@ cd "$REPO_ROOT"
 DO_PULL=0
 THEME_DEB="${BITCHORD_THEME_DEB:-}"
 REPLACE_OMARCHY=0
+SKIP_PACKAGES=0
 while [[ $# -gt 0 ]]; do
   arg="$1"; shift
   case "$arg" in
     --pull) DO_PULL=1 ;;
+    --skip-packages) SKIP_PACKAGES=1 ;;
     --theme) THEME_DEB="$(realpath "${1:?--theme needs a .deb path}")"; shift ;;
     --with-player) ;;
     --replace-omarchy) REPLACE_OMARCHY=1 ;;
     --remove-omarchy-shell) REPLACE_OMARCHY=1 ;;
     -h|--help)
-      sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
@@ -58,6 +61,10 @@ chmod +x "$SCRIPT_DIR/ensure-bitchord-shell-binary.sh" 2>/dev/null || true
 echo "==> Get bitchord-shell binary (download release or build on device)"
 export BITCHORD_REPO_ROOT="$REPO_ROOT"
 if ! "$SCRIPT_DIR/ensure-bitchord-shell-binary.sh"; then
+  if [[ "$SKIP_PACKAGES" -eq 1 ]]; then
+    echo "Release download failed and --skip-packages is set, so no on-device build." >&2
+    exit 1
+  fi
   echo "==> Release download failed — installing Rust build deps and compiling on device"
   sudo pacman -Sy --noconfirm
   sudo pacman -S --needed --noconfirm rust cargo sdl2 mesa libglvnd wayland pkg-config base-devel
@@ -77,6 +84,7 @@ sudo \
   BITCHORD_REWRITE_PLAYER_ENV=1 \
   BITCHORD_SHELL_BIN="$SHELL_BIN" \
   BITCHORD_THEME_DEB="$THEME_DEB" \
+  BITCHORD_SKIP_PACKAGES="$SKIP_PACKAGES" \
   "$SCRIPT_DIR/install-on-phone.sh"
 
 echo

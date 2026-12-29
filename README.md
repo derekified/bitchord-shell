@@ -7,6 +7,8 @@ A native Linux music-player shell for [OrchardLinux](https://github.com/OrchardL
 ```bash
 cd ~/bitchord-shell
 ./scripts/setup-phone.sh --pull
+# without touching Arch packages:
+./scripts/setup-phone.sh --pull --skip-packages
 # with a theme .deb:
 ./scripts/setup-phone.sh --theme ~/Solid-Glass.deb
 ```
