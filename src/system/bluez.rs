@@ -1,158 +1,128 @@
-use std::process::Command;
+use std::process::{Child, Command, Stdio};
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct BluetoothDevice {
     pub name: String,
     pub mac: String,
     pub connected: bool,
     pub paired: bool,
+    pub icon: String,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct BluetoothState {
     pub powered: bool,
     pub discovering: bool,
-    pub adapter_name: String,
     pub alias: String,
     pub devices: Vec<BluetoothDevice>,
     pub error: Option<String>,
 }
 
-impl Default for BluetoothState {
-    fn default() -> Self {
-        Self {
-            powered: false,
-            discovering: false,
-            adapter_name: String::new(),
-            alias: "BitChord Player".into(),
-            devices: Vec::new(),
-            error: None,
-        }
-    }
+fn field<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+    text.lines()
+        .find_map(|l| l.trim().strip_prefix(key).map(str::trim))
 }
 
 pub fn poll_bluetooth() -> BluetoothState {
     let mut state = BluetoothState::default();
-
-    let show = bluetoothctl_ok(&["show"]);
-    let Some(show) = show else {
-        state.error = Some("BlueZ (bluetoothctl) not available".into());
-        return state;
+    let show = match run(&["show"], 3) {
+        Ok(s) if s.contains("Controller") => s,
+        Ok(_) => {
+            state.error = Some("No Bluetooth adapter found".into());
+            return state;
+        }
+        Err(e) => {
+            state.error = Some(e);
+            return state;
+        }
     };
-
-    for line in show.lines() {
-        if let Some(rest) = line.strip_prefix("Powered:") {
-            state.powered = rest.trim() == "yes";
-        } else if let Some(rest) = line.strip_prefix("Discovering:") {
-            state.discovering = rest.trim() == "yes";
-        } else if let Some(rest) = line.strip_prefix("Name:") {
-            state.adapter_name = rest.trim().to_string();
-        } else if let Some(rest) = line.strip_prefix("Alias:") {
-            state.alias = rest.trim().to_string();
-        }
+    state.powered = field(&show, "Powered:") == Some("yes");
+    state.discovering = field(&show, "Discovering:") == Some("yes");
+    state.alias = field(&show, "Alias:")
+        .or(field(&show, "Name:"))
+        .unwrap_or("")
+        .to_string();
+    if !state.powered {
+        return state;
     }
-
-    let devices = bluetoothctl_ok(&["devices"]);
-    if let Some(devices) = devices {
-        for line in devices.lines() {
-            let mut parts = line.split_whitespace();
-            if parts.next() != Some("Device") {
-                continue;
-            }
-            let mac = parts.next().unwrap_or("").to_string();
-            let name = parts.collect::<Vec<_>>().join(" ");
-            let info = bluetoothctl_ok(&["info", &mac]).unwrap_or_default();
-            let mut connected = false;
-            let mut paired = false;
-            let mut label = name;
-            for il in info.lines() {
-                if let Some(r) = il.strip_prefix("Connected:") {
-                    connected = r.trim() == "yes";
-                } else if let Some(r) = il.strip_prefix("Paired:") {
-                    paired = r.trim() == "yes";
-                } else if let Some(r) = il.strip_prefix("Alias:") {
-                    if !r.trim().is_empty() {
-                        label = r.trim().to_string();
-                    }
-                }
-            }
-            if label.is_empty() {
-                label = mac.clone();
-            }
-            state.devices.push(BluetoothDevice {
-                name: label,
-                mac,
-                connected,
-                paired,
-            });
-        }
+    for line in run(&["devices"], 3).unwrap_or_default().lines() {
+        let Some(rest) = line.trim().strip_prefix("Device ") else {
+            continue;
+        };
+        let (mac, name) = rest.split_once(' ').unwrap_or((rest, rest));
+        let info = run(&["info", mac], 3).unwrap_or_default();
+        state.devices.push(BluetoothDevice {
+            name: field(&info, "Alias:").unwrap_or(name).to_string(),
+            mac: mac.to_string(),
+            connected: field(&info, "Connected:") == Some("yes"),
+            paired: field(&info, "Paired:") == Some("yes"),
+            icon: field(&info, "Icon:").unwrap_or("").to_string(),
+        });
     }
-
-    state
-        .devices
-        .sort_by(|a, b| b.connected.cmp(&a.connected).then(a.name.cmp(&b.name)));
+    state.devices.sort_by(|a, b| {
+        b.connected
+            .cmp(&a.connected)
+            .then(b.paired.cmp(&a.paired))
+            .then(a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
     state
 }
 
-pub fn set_bluetooth_powered(on: bool) -> Result<(), String> {
-    let cmd = if on { "power on" } else { "power off" };
-    bluetoothctl_run(&[cmd])
+pub fn set_powered(on: bool) -> Result<(), String> {
+    run(&["power", if on { "on" } else { "off" }], 5).map(drop)
 }
 
-pub fn start_discovery() -> Result<(), String> {
-    bluetoothctl_run(&["scan", "on"])
+pub fn set_discoverable(on: bool) {
+    let _ = run(&["discoverable", if on { "on" } else { "off" }], 3);
 }
 
-pub fn pair_and_trust(mac: &str) -> Result<(), String> {
-    bluetoothctl_run(&["pair", mac])?;
-    bluetoothctl_run(&["trust", mac])?;
-    bluetoothctl_run(&["connect", mac])
-}
-
-fn bluetoothctl_ok(args: &[&str]) -> Option<String> {
-    let script = args.join(" ");
-    let out = Command::new("bluetoothctl")
-        .arg("--timeout")
-        .arg("5")
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
+pub fn start_scan() -> Option<Child> {
+    Command::new("bluetoothctl")
+        .args(["--timeout", "20", "scan", "on"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
         .spawn()
-        .ok()?;
-    use std::io::Write;
-    let mut child = out;
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = writeln!(stdin, "{script}");
-        let _ = writeln!(stdin, "quit");
-    }
-    let out = child.wait_with_output().ok()?;
-    if out.status.success() || !out.stdout.is_empty() {
-        String::from_utf8(out.stdout).ok()
-    } else {
-        None
-    }
+        .ok()
 }
 
-fn bluetoothctl_run(args: &[&str]) -> Result<(), String> {
-    let script = args.join(" ");
-    let out = Command::new("bluetoothctl")
-        .arg("--timeout")
-        .arg("12")
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("bluetoothctl: {e}"))?;
-    use std::io::Write;
-    let mut child = out;
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = writeln!(stdin, "{script}");
-        let _ = writeln!(stdin, "quit");
+pub fn toggle_device(d: &BluetoothDevice) -> Result<(), String> {
+    if d.connected {
+        return run(&["disconnect", &d.mac], 10).map(drop);
     }
-    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    if !d.paired {
+        run(&["pair", &d.mac], 20)?;
+        run(&["trust", &d.mac], 5)?;
+    }
+    run(&["connect", &d.mac], 15).map(drop)
+}
+
+pub fn remove(mac: &str) -> Result<(), String> {
+    run(&["remove", mac], 5).map(drop)
+}
+
+fn run(args: &[&str], timeout: u32) -> Result<String, String> {
+    let out = Command::new("timeout")
+        .arg(timeout.to_string())
+        .arg("bluetoothctl")
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| e.to_string())?;
+    match out.status.code() {
+        Some(127) => return Err("BlueZ is not installed".into()),
+        Some(124) => return Err("Bluetooth did not respond".into()),
+        _ => {}
+    }
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
     if out.status.success() {
-        Ok(())
+        Ok(text)
     } else {
-        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+        let msg = text
+            .lines()
+            .rev()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or("Bluetooth request failed");
+        Err(msg.trim().to_string())
     }
 }

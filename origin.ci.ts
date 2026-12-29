@@ -6,6 +6,7 @@ const buildInputs = [
   "Cross.toml",
   "src/**",
   "shaders/**",
+  "assets/**",
   "scripts/**",
   "system/**",
   "origin.ci.ts",
@@ -34,7 +35,7 @@ const jobs: Record<string, JobSpec> = {
     steps: [
       "dpkg --add-architecture arm64",
       "apt-get update",
-      "DEBIAN_FRONTEND=noninteractive apt-get install -y gcc-aarch64-linux-gnu pkg-config libsdl2-dev:arm64 libgles2-mesa-dev:arm64",
+      "DEBIAN_FRONTEND=noninteractive apt-get install -y gcc-aarch64-linux-gnu pkg-config libsdl2-dev:arm64 libgles-dev:arm64",
       "rustup target add aarch64-unknown-linux-gnu",
       'export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc',
       'export PKG_CONFIG_ALLOW_CROSS=1',

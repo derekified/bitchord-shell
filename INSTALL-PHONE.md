@@ -17,17 +17,6 @@ Downloads the release tarball automatically, or **builds on the phone** if the r
 
 # Manual steps (SSH)
 
-Origin repo: **https://origin.cursor.com/doruk-aydin/tmp-515682d61ebf5f49**
-
-You need **two** prebuilt **aarch64** binaries on the phone:
-
-| Binary | What it is |
-|--------|------------|
-| `bitchord-shell` | This repo — status bar + Wi‑Fi/BT settings (Origin CI tarball) |
-| `bitchord` | **Native Linux** BitChord player from [TeamBitChord/BitChord](https://github.com/TeamBitChord/BitChord) — **not** Android, **not** Waydroid |
-
-How to build/install native BitChord: **[docs/BITCHORD-NATIVE.md](./docs/BITCHORD-NATIVE.md)**
-
 ## 1. Download shell tarball (laptop)
 
 **Automated extract** (after you have the `.tar.gz` from CI or a local build):
@@ -52,18 +41,6 @@ origin auth login   # once on your laptop
 ```
 
 Manual path: Origin → repo → **Settings → CI** → latest green **`build-aarch64`** → download `dist/bitchord-shell-aarch64.tar.gz`, then `--tarball` as above.
-
-## 2. Get native `bitchord` (laptop → phone)
-
-Build for **linuxArm64** on your machine (JDK 17, no Android SDK), or copy an existing `bitchord` binary plus its `lib/` tree if your build is relocatable.
-
-On the phone, use **`~/bitchord-shell`** (same folder name as the GitHub repo):
-
-```bash
-file bitchord   # ELF 64-bit ... ARM aarch64
-scp bitchord phone:~/bitchord-shell/bitchord-native
-# If your distribution uses a lib/ directory next to the binary, rsync that too.
-```
 
 ## 3. Copy shell files to the phone
 
@@ -96,17 +73,7 @@ That script will extract a local `bitchord-shell-aarch64.tar.gz`, download the [
 
 ```bash
 cd ~/bitchord-shell
-sudo BITCHORD_SHELL_BIN="$HOME/bitchord-shell/bitchord-shell" \
-     BITCHORD_NATIVE_BIN="$HOME/bitchord-shell/bitchord-native" \
-     ./scripts/install-on-phone.sh
-```
-
-Shell only (testing chrome before player is ready):
-
-```bash
-cd ~/bitchord-shell
-sudo BITCHORD_SKIP_PLAYER=1 BITCHORD_SHELL_BIN="$HOME/bitchord-shell/bitchord-shell" \
-     ./scripts/install-on-phone.sh
+sudo BITCHORD_SHELL_BIN="$HOME/bitchord-shell/bitchord-shell" ./scripts/install-on-phone.sh
 ```
 
 ### `install: cannot stat '.../bitchord-shell/bitchord-shell'`
@@ -118,7 +85,7 @@ You skipped step 4 — run `./scripts/ensure-bitchord-shell-binary.sh` first unt
 Then restart:
 
 ```bash
-sudo systemctl restart bitchord-player bitchord-shell
+sudo systemctl restart bitchord-shell
 bitchord-doctor
 ```
 
@@ -142,14 +109,13 @@ Re-copy updated `scripts/` and `system/` from GitHub and re-run install, or inst
 
 | Cause | What to do |
 |--------|------------|
-| No Wayland session | Log into OrchardLinux on the **device display**, then `sudo systemctl restart bitchord-shell bitchord-player`. |
+| No Wayland session | Log into OrchardLinux on the **device display**, then `sudo systemctl restart bitchord-shell`. |
 | Wrong session user | `grep BITCHORD_SESSION /etc/bitchord/player.env` — must match the user who is logged into the GUI. |
-| No `bitchord` player binary | Shell-only test: `BITCHORD_SKIP_PLAYER=1` install; player is separate ([BITCHORD-NATIVE.md](./docs/BITCHORD-NATIVE.md)). |
 | Old unit files | Pull latest repo; re-run install or copy `bitchord-shell-launch.sh` + update units. |
 
 ```bash
 bitchord-doctor
-journalctl -u bitchord-shell -u bitchord-player -n 40 --no-pager
+journalctl -u bitchord-shell -n 40 --no-pager
 ```
 
 ### `failed to prepare transaction` / `could not find database`
@@ -177,6 +143,4 @@ The installer now runs `pacman -Sy` automatically; pull the latest `install-on-p
 
 | Issue | Fix |
 |--------|-----|
-| Wrong arch | Both binaries must be **aarch64**. |
-| “missing executable bitchord” | Install native Linux build; see `docs/BITCHORD-NATIVE.md`. |
-| No UI | Player is **native** `bitchord`, not an APK. Check `journalctl -u bitchord-player`. |
+| Wrong arch | The binary must be **aarch64**. |

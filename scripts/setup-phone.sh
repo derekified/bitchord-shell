@@ -2,7 +2,7 @@
 # One-shot BitChord shell setup on the phone (no manual artifact download).
 #   cd ~/bitchord-shell && ./scripts/setup-phone.sh
 # Optional: --pull   git pull before setup
-#           --with-player   fail if native bitchord binary is missing (default: shell-only)
+#           --theme FILE.deb   extract icons and fonts from a theme .deb
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -12,12 +12,14 @@ source "$SCRIPT_DIR/bitchord-user-session.sh"
 cd "$REPO_ROOT"
 
 DO_PULL=0
-REQUIRE_PLAYER=0
+THEME_DEB="${BITCHORD_THEME_DEB:-}"
 REPLACE_OMARCHY=0
-for arg in "$@"; do
+while [[ $# -gt 0 ]]; do
+  arg="$1"; shift
   case "$arg" in
     --pull) DO_PULL=1 ;;
-    --with-player) REQUIRE_PLAYER=1 ;;
+    --theme) THEME_DEB="$(realpath "${1:?--theme needs a .deb path}")"; shift ;;
+    --with-player) ;;
     --replace-omarchy) REPLACE_OMARCHY=1 ;;
     --remove-omarchy-shell) REPLACE_OMARCHY=1 ;;
     -h|--help)
@@ -66,38 +68,15 @@ fi
 SHELL_BIN="$REPO_ROOT/bitchord-shell"
 [[ -x "$SHELL_BIN" ]] || { echo "Missing $SHELL_BIN" >&2; exit 1; }
 
-NATIVE_BIN=""
-SKIP_PLAYER=1
-for candidate in \
-  "$REPO_ROOT/bitchord-native" \
-  "$REPO_ROOT/bitchord" \
-  "$HOME/bitchord-native"; do
-  if [[ -x "$candidate" ]]; then
-    NATIVE_BIN="$candidate"
-    SKIP_PLAYER=0
-    break
-  fi
-done
-
-if [[ "$REQUIRE_PLAYER" -eq 1 && "$SKIP_PLAYER" -eq 1 ]]; then
-  echo "No native bitchord player in ~/bitchord-shell (bitchord-native or bitchord)." >&2
-  echo "See docs/BITCHORD-NATIVE.md or re-run without --with-player for shell-only." >&2
-  exit 1
-fi
-
-if [[ "$SKIP_PLAYER" -eq 1 ]]; then
-  echo "==> No native player binary found — installing shell chrome only (BITCHORD_SKIP_PLAYER=1)"
-else
-  echo "==> Found native player: $NATIVE_BIN"
-fi
+echo "==> SF Pro fonts"
+"$SCRIPT_DIR/fetch-fonts.sh" "$REPO_ROOT/assets/fonts" || echo "Font download failed; the installer will retry." >&2
 
 echo "==> System install (sudo)"
 sudo \
   BITCHORD_SESSION_USER="$SESSION_USER" \
   BITCHORD_REWRITE_PLAYER_ENV=1 \
   BITCHORD_SHELL_BIN="$SHELL_BIN" \
-  BITCHORD_NATIVE_BIN="${NATIVE_BIN:-}" \
-  BITCHORD_SKIP_PLAYER="$SKIP_PLAYER" \
+  BITCHORD_THEME_DEB="$THEME_DEB" \
   "$SCRIPT_DIR/install-on-phone.sh"
 
 echo

@@ -1,117 +1,160 @@
 use std::process::Command;
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct WifiNetwork {
     pub ssid: String,
     pub active: bool,
     pub secured: bool,
     pub signal: u8,
+    pub saved: Option<String>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct WifiState {
     pub radio_on: bool,
     pub connected: Option<WifiNetwork>,
-    pub scanning: bool,
     pub networks: Vec<WifiNetwork>,
+    pub ip: String,
     pub error: Option<String>,
 }
 
-impl Default for WifiState {
-    fn default() -> Self {
-        Self {
-            radio_on: false,
-            connected: None,
-            scanning: false,
-            networks: Vec::new(),
-            error: None,
+fn split_terse(line: &str) -> Vec<String> {
+    let mut out = vec![String::new()];
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => {
+                if let Some(n) = chars.next() {
+                    out.last_mut().unwrap().push(n);
+                }
+            }
+            ':' => out.push(String::new()),
+            _ => out.last_mut().unwrap().push(c),
         }
     }
+    out
 }
 
-pub fn poll_wifi() -> WifiState {
-    let radio_on = nmcli_ok(&["radio", "wifi"])
-        .map(|s| s.trim() == "enabled")
-        .unwrap_or(false);
-
-    let mut state = WifiState {
-        radio_on,
-        scanning: radio_on,
-        ..Default::default()
+pub fn poll_wifi(rescan: bool) -> WifiState {
+    let mut state = WifiState::default();
+    let radio = match nmcli(&["radio", "wifi"]) {
+        Ok(r) => r,
+        Err(e) => {
+            state.error = Some(e);
+            return state;
+        }
     };
-
-    let list = nmcli_ok(&[
+    state.radio_on = radio.trim() == "enabled";
+    if !state.radio_on {
+        return state;
+    }
+    let mut saved = Vec::new();
+    if let Ok(list) = nmcli(&["-t", "-f", "NAME,TYPE", "connection", "show"]) {
+        for line in list.lines() {
+            let p = split_terse(line);
+            if p.len() == 2 && p[1] == "802-11-wireless" {
+                saved.push(p[0].clone());
+            }
+        }
+    }
+    let list = match nmcli(&[
         "-t",
         "-f",
-        "ACTIVE,SSID,SECURITY,SIGNAL",
+        "IN-USE,SSID,SECURITY,SIGNAL",
         "device",
         "wifi",
         "list",
-    ]);
-
-    let Some(list) = list else {
-        state.error = Some("NetworkManager (nmcli) not available".into());
-        state.scanning = false;
-        return state;
+        "--rescan",
+        if rescan { "yes" } else { "no" },
+    ]) {
+        Ok(l) => l,
+        Err(e) => {
+            state.error = Some(e);
+            return state;
+        }
     };
-
     for line in list.lines() {
-        let parts: Vec<&str> = line.split(':').collect();
-        if parts.len() < 4 {
+        let p = split_terse(line);
+        if p.len() < 4 || p[1].is_empty() {
             continue;
         }
-        let active = parts[0] == "yes";
-        let ssid = parts[1].to_string();
-        if ssid.is_empty() {
-            continue;
-        }
-        let secured = !parts[2].is_empty() && parts[2] != "--";
-        let signal = parts[3].parse().unwrap_or(0);
+        let ssid = p[1].clone();
         let entry = WifiNetwork {
-            ssid: ssid.clone(),
-            active,
-            secured,
-            signal,
+            active: p[0].trim() == "*",
+            secured: !p[2].is_empty() && p[2] != "--",
+            signal: p[3].parse().unwrap_or(0),
+            saved: saved.iter().find(|s| **s == ssid).cloned(),
+            ssid,
         };
-        if active {
+        if entry.active {
             state.connected = Some(entry.clone());
         }
-        if !state.networks.iter().any(|n| n.ssid == ssid) {
-            state.networks.push(entry);
+        match state.networks.iter_mut().find(|n| n.ssid == entry.ssid) {
+            Some(n) if entry.active || (!n.active && entry.signal > n.signal) => *n = entry,
+            Some(_) => {}
+            None => state.networks.push(entry),
         }
     }
-
     state.networks.sort_by(|a, b| b.signal.cmp(&a.signal));
-    state.scanning = false;
+    if state.connected.is_some() {
+        if let Ok(out) = nmcli(&["-t", "-f", "IP4.ADDRESS", "device", "show"]) {
+            state.ip = out
+                .lines()
+                .filter_map(|l| l.split_once(':').map(|(_, v)| v.to_string()))
+                .find(|v| !v.starts_with("127."))
+                .unwrap_or_default();
+        }
+    }
     state
 }
 
 pub fn set_wifi_enabled(on: bool) -> Result<(), String> {
-    let v = if on { "on" } else { "off" };
-    nmcli_run(&["radio", "wifi", v])
+    nmcli(&["radio", "wifi", if on { "on" } else { "off" }]).map(drop)
 }
 
-pub fn connect_open_network(ssid: &str) -> Result<(), String> {
-    nmcli_run(&["device", "wifi", "connect", ssid])
-}
-
-fn nmcli_ok(args: &[&str]) -> Option<String> {
-    let out = Command::new("nmcli").args(args).output().ok()?;
-    if !out.status.success() {
-        return None;
+pub fn connect(ssid: &str, password: Option<&str>, hidden: bool) -> Result<(), String> {
+    let mut args = vec!["--wait", "30", "device", "wifi", "connect", ssid];
+    if let Some(pw) = password.filter(|p| !p.is_empty()) {
+        args.extend(["password", pw]);
     }
-    String::from_utf8(out.stdout).ok()
+    if hidden {
+        args.extend(["hidden", "yes"]);
+    }
+    nmcli(&args).map(drop)
 }
 
-fn nmcli_run(args: &[&str]) -> Result<(), String> {
+pub fn forget(name: &str) -> Result<(), String> {
+    nmcli(&["connection", "delete", "id", name]).map(drop)
+}
+
+fn nmcli(args: &[&str]) -> Result<String, String> {
     let out = Command::new("nmcli")
         .args(args)
+        .env("LC_ALL", "C")
         .output()
-        .map_err(|e| format!("nmcli: {e}"))?;
+        .map_err(|_| "NetworkManager is not installed".to_string())?;
     if out.status.success() {
-        Ok(())
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {
-        let err = String::from_utf8_lossy(&out.stderr);
-        Err(err.trim().to_string())
+        let err = String::from_utf8_lossy(&out.stderr)
+            .trim()
+            .trim_start_matches("Error: ")
+            .to_string();
+        Err(if err.is_empty() {
+            "NetworkManager request failed".into()
+        } else {
+            err
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn terse_escapes() {
+        assert_eq!(
+            super::split_terse("*:Cafe\\:Bar:WPA2:80"),
+            vec!["*", "Cafe:Bar", "WPA2", "80"]
+        );
     }
 }

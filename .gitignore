@@ -3,3 +3,7 @@
 /vendor/
 *.swp
 .DS_Store
+/assets/fonts/
+/assets/theme/
+/bitchord-shell
+/*.tar.gz

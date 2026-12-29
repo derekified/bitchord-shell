@@ -1,24 +1,21 @@
-mod app;
-mod design;
-mod icons;
-mod gesture;
-mod ios27;
-mod layout;
+mod font;
+mod gfx;
+mod iconset;
 mod log;
-mod render;
+mod player;
 mod shell;
+mod symbols;
 mod system;
-mod text;
+mod theme;
+mod ui;
 
-use app::App;
-use layout::{H, W};
-use sdl2::event::Event;
-use sdl2::keyboard::Keycode;
-use sdl2::event::WindowEvent;
-use sdl2::video::{GLContext, GLProfile};
+use sdl2::event::{Event, WindowEvent};
+use sdl2::video::{GLProfile, Window};
+use shell::{Renderer, Shell};
 use std::path::PathBuf;
-use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+const TOUCH_MOUSE: u32 = u32::MAX;
 
 fn main() {
     if let Err(e) = run() {
@@ -27,185 +24,204 @@ fn main() {
     }
 }
 
+fn arg(name: &str) -> Option<String> {
+    std::env::args().find_map(|a| a.strip_prefix(name).map(str::to_string))
+}
+
 fn run() -> Result<(), String> {
-    if std::env::args().any(|a| a == "--version" || a == "-V") {
-        eprintln!("bitchord-shell {}", env!("CARGO_PKG_VERSION"));
+    let has = |f: &str| std::env::args().any(|a| a == f);
+    if has("--version") || has("-V") {
+        println!("bitchord-shell {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
-    if std::env::args().any(|a| a == "--sync-indexer") {
+    if has("--sync-indexer") {
         return run_sync_indexer();
     }
-    if std::env::args().any(|a| a == "--self-test") {
+    if has("--self-test") {
         return run_self_test();
     }
-    if let Some(path) = parse_screenshot_path() {
-        return run_screenshot(path);
+    if let Some(path) = arg("--screenshot=") {
+        return run_screenshot(PathBuf::from(path));
     }
+
     log::info(format!("bitchord-shell {}", env!("CARGO_PKG_VERSION")));
     log::log_display_env();
-    let mut scale = parse_scale();
-    configure_sdl_kiosk_hints();
-    let sdl = sdl2::init().map_err(|e| e.to_string())?;
-    log::info(format!(
-        "SDL_VIDEODRIVER={}",
-        std::env::var("SDL_VIDEODRIVER").unwrap_or_else(|_| "default".into())
-    ));
-    let video = sdl.video().map_err(|e| e.to_string())?;
-
-    let gl_attr = video.gl_attr();
-    gl_attr.set_context_profile(GLProfile::GLES);
-    gl_attr.set_context_version(3, 0);
-    gl_attr.set_alpha_size(8);
-    let _ = sdl2::hint::set("SDL_VIDEO_TRANSPARENT_WINDOW", "1");
-
-    let mut base = video.window("BitChord Shell", (W * scale) as u32, (H * scale) as u32);
-    let mut window = if want_fullscreen_window() {
-        base.opengl().fullscreen_desktop().build()
+    for (k, v) in [
+        ("SDL_IME_SHOW_UI", "0"),
+        ("SDL_VIDEO_MINIMIZE_ON_FOCUS_LOSS", "0"),
+        ("SDL_TOUCH_MOUSE_EVENTS", "0"),
+        ("SDL_MOUSE_TOUCH_EVENTS", "0"),
+        ("SDL_VIDEO_WAYLAND_WMCLASS", "bitchord-shell"),
+        ("SDL_APP_ID", "bitchord-shell"),
+    ] {
+        sdl2::hint::set(k, v);
+    }
+    let sdl = sdl2::init()?;
+    let video = sdl.video()?;
+    gl_attributes(&video);
+    let scale = arg("--scale=")
+        .and_then(|s| s.parse::<f32>().ok())
+        .unwrap_or(1.0)
+        .clamp(0.5, 3.0);
+    let mut b = video.window(
+        "BitChord Shell",
+        (390.0 * scale) as u32,
+        (844.0 * scale) as u32,
+    );
+    b.opengl().allow_highdpi();
+    let fullscreen = want_fullscreen();
+    if fullscreen {
+        b.fullscreen_desktop();
     } else {
-        base.opengl().position_centered().resizable().build()
+        b.position_centered().resizable();
     }
-    .map_err(|e| e.to_string())?;
+    let mut window = b.build().map_err(|e| e.to_string())?;
     window.raise();
-    window.show();
-
-    let (dw, dh) = window.drawable_size();
-    let (lw, lh) = window.size();
-    if !std::env::args().any(|a| a.starts_with("--scale=")) {
-        let auto = (dw as f32 / lw.max(1) as f32).max(dh as f32 / lh.max(1) as f32);
-        if auto > 1.05 {
-            scale = auto;
-        }
-    }
-    log::info(format!(
-        "window logical={lw}x{lh} drawable={dw}x{dh} scale={scale}"
-    ));
-
-    let _ctx: GLContext = window.gl_create_context().map_err(|e| e.to_string())?;
-    let gl = Rc::new(unsafe {
-        glow::Context::from_loader_function(|s| video.gl_get_proc_address(s) as *const _)
-    });
-
-    let shader_root = shader_dir();
-    log::info(format!("shaders: {}", shader_root.display()));
-    log::info(format!("assets: {}", design::assets_dir().display()));
-    log::info(format!("icons: {}", icons::icon_dir().display()));
-    let mut renderer = render::Renderer::new(gl.clone(), shader_root)?;
-    renderer.set_framebuffer_size(dw, dh);
-    let mut app = App::new();
-
-    let mut event_pump = sdl.event_pump().map_err(|e| e.to_string())?;
+    let _ctx = window.gl_create_context()?;
+    let _ = video.gl_set_swap_interval(sdl2::video::SwapInterval::VSync);
+    let mut r = renderer(&video, &window)?;
+    let audio = sdl
+        .audio()
+        .map_err(|e| log::warn(format!("audio: {e}")))
+        .ok();
+    let mut app = Shell::new(&r, audio);
+    let mut pump = sdl.event_pump()?;
     let mut last = Instant::now();
-    let mut running = true;
+    let mut animating = true;
 
-    while running {
-        let now = Instant::now();
-        let dt = (now - last).as_secs_f32().min(0.05);
-        last = now;
-
-        let (dw, dh) = window.drawable_size();
-        renderer.set_framebuffer_size(dw, dh);
-
-        for event in event_pump.poll_iter() {
-            match event {
-                Event::Window { win_event: WindowEvent::Resized(_, _), .. }
-                | Event::Window { win_event: WindowEvent::Exposed, .. } =>
-                {
-                    let (dw, dh) = window.drawable_size();
-                    renderer.set_framebuffer_size(dw, dh);
-                    log::info(format!("framebuffer resize → {dw}x{dh}"));
-                }
-                Event::Quit { .. } => running = false,
-                Event::KeyDown {
-                    keycode: Some(Keycode::Escape),
-                    ..
-                } => running = false,
-                Event::KeyDown {
-                    keycode: Some(Keycode::S),
+    'main: loop {
+        let timeout = if animating {
+            0
+        } else if app.needs_frame() {
+            33
+        } else {
+            100
+        };
+        let mut next = if timeout == 0 {
+            pump.poll_event()
+        } else {
+            pump.wait_event_timeout(timeout)
+        };
+        while let Some(ev) = next {
+            let (lw, lh) = window.size();
+            let (w, h) = (r.g.width, r.g.height);
+            let mouse = |x: i32, y: i32| {
+                (
+                    x as f32 / lw.max(1) as f32 * w,
+                    y as f32 / lh.max(1) as f32 * h,
+                )
+            };
+            match ev {
+                Event::Quit { .. } => break 'main,
+                Event::Window {
+                    win_event:
+                        WindowEvent::Exposed | WindowEvent::SizeChanged(..) | WindowEvent::Resized(..),
                     ..
                 } => {
-                    app.mode = app::ShellMode::SettingsMenu;
+                    let (dw, dh) = window.drawable_size();
+                    r.g.resize(dw, dh);
+                    app.dirty = true;
                 }
-                Event::MouseButtonDown { x, y, .. } => {
-                    let (sx, sy) = to_design(x as f32, y as f32, dw, dh);
-                    app.touch.begin(0, sx, sy);
-                    app.handle_tap(sx, sy);
-                }
-                Event::MouseButtonUp { .. } => {
-                    let swipe = app.touch.end();
-                    app.handle_touch_end(swipe);
-                }
-                Event::MouseMotion { x, y, .. } => {
-                    if app.touch.active {
-                        let (sx, sy) = to_design(x as f32, y as f32, dw, dh);
-                        app.handle_touch_move(sx, sy);
+                Event::KeyDown {
+                    keycode: Some(k), ..
+                } => {
+                    if !app.keyboard(k) && !fullscreen {
+                        break 'main;
                     }
                 }
-                Event::FingerDown { touch_id, x, y, .. } => {
-                    let sx = x * W;
-                    let sy = y * H;
-                    app.touch.begin(touch_id as i32, sx, sy);
-                    app.handle_tap(sx, sy);
+                Event::TextInput { text, .. } => app.text_input(&text),
+                Event::MouseButtonDown { which, x, y, .. } if which != TOUCH_MOUSE => {
+                    let (x, y) = mouse(x, y);
+                    app.pointer_down(x, y);
                 }
-                Event::FingerUp { .. } => {
-                    let swipe = app.touch.end();
-                    app.handle_touch_end(swipe);
+                Event::MouseMotion { which, x, y, .. } if which != TOUCH_MOUSE => {
+                    let (x, y) = mouse(x, y);
+                    app.pointer_move(x, y);
                 }
-                Event::FingerMotion { touch_id, x, y, .. }
-                    if app.touch.active && app.touch.pointer_id == touch_id as i32 =>
-                {
-                    app.handle_touch_move(x * W, y * H);
+                Event::MouseButtonUp { which, x, y, .. } if which != TOUCH_MOUSE => {
+                    let (x, y) = mouse(x, y);
+                    app.pointer_up(x, y, h);
                 }
-                Event::TextInput { .. } | Event::TextEditing { .. } => {}
+                Event::MouseWheel { y, .. } => app.wheel(-y as f32 * 40.0),
+                Event::FingerDown { x, y, .. } => app.pointer_down(x * w, y * h),
+                Event::FingerMotion { x, y, .. } => app.pointer_move(x * w, y * h),
+                Event::FingerUp { x, y, .. } => app.pointer_up(x * w, y * h, h),
                 _ => {}
             }
+            next = pump.poll_event();
         }
-
-        let anim = app.step(dt);
-        app.render(&renderer);
-        window.gl_swap_window();
-
-        if !anim {
-            std::thread::sleep(std::time::Duration::from_millis(16));
+        let now = Instant::now();
+        let dt = (now - last).as_secs_f32().min(0.1);
+        last = now;
+        animating = app.update(dt);
+        if animating || app.needs_frame() {
+            app.render(&mut r);
+            r.g.present();
+            window.gl_swap_window();
+        }
+        if animating {
+            let spent = now.elapsed();
+            if spent < Duration::from_millis(16) {
+                std::thread::sleep(Duration::from_millis(16) - spent);
+            }
         }
     }
-
+    app.player.save();
     Ok(())
 }
 
-fn parse_screenshot_path() -> Option<PathBuf> {
-    std::env::args().find_map(|a| a.strip_prefix("--screenshot=").map(PathBuf::from))
+fn gl_attributes(video: &sdl2::VideoSubsystem) {
+    let a = video.gl_attr();
+    a.set_context_profile(GLProfile::GLES);
+    a.set_context_version(3, 0);
+    a.set_alpha_size(0);
+}
+
+fn renderer(video: &sdl2::VideoSubsystem, window: &Window) -> Result<Renderer, String> {
+    let gl = unsafe {
+        glow::Context::from_loader_function(|s| video.gl_get_proc_address(s) as *const _)
+    };
+    let mut g = gfx::Gfx::new(gl)?;
+    let (dw, dh) = window.drawable_size();
+    log::info(format!("framebuffer {dw}x{dh}"));
+    g.resize(dw, dh);
+    Renderer::new(g)
 }
 
 fn run_screenshot(path: PathBuf) -> Result<(), String> {
-    std::env::set_var("BITCHORD_SHELL_PREVIEW", "1");
-    std::env::set_var("SDL_VIDEO_HIGHDPI_DISABLED", "1");
-    let sdl = sdl2::init().map_err(|e| e.to_string())?;
-    let video = sdl.video().map_err(|e| e.to_string())?;
-    let gl_attr = video.gl_attr();
-    gl_attr.set_context_profile(GLProfile::GLES);
-    gl_attr.set_context_version(3, 0);
-    let shot_w = (W * 2.0) as u32;
-    let shot_h = (H * 2.0) as u32;
+    let sdl = sdl2::init()?;
+    let video = sdl.video()?;
+    gl_attributes(&video);
     let window = video
-        .window("BitChord Shell", shot_w, shot_h)
+        .window("BitChord Shell", 64, 64)
         .hidden()
         .opengl()
         .build()
         .map_err(|e| e.to_string())?;
-    let _ctx = window.gl_create_context().map_err(|e| e.to_string())?;
-    let gl = Rc::new(unsafe {
-        glow::Context::from_loader_function(|s| video.gl_get_proc_address(s) as *const _)
-    });
-    let mut renderer = render::Renderer::new(gl, shader_dir())?;
-    renderer.set_framebuffer_size(shot_w, shot_h);
-    let mut app = App::new();
-    app.render(&renderer);
-    window.gl_swap_window();
-    let rgba = renderer.read_framebuffer_rgba()?;
-    let (rw, rh) = renderer.fb_size();
-    let img =
-        image::RgbaImage::from_raw(rw, rh, rgba).ok_or("framebuffer size mismatch")?;
-    img.save(&path).map_err(|e| e.to_string())?;
+    let _ctx = window.gl_create_context()?;
+    let mut r = renderer(&video, &window)?;
+    let scale = arg("--scale=")
+        .and_then(|s| s.parse::<f32>().ok())
+        .unwrap_or(3.0)
+        .clamp(1.0, 4.0);
+    r.g.resize((390.0 * scale) as u32, (844.0 * scale) as u32);
+    let mut app = Shell::new(&r, None);
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_millis(1500)
+        || (app.player.loading && started.elapsed() < Duration::from_secs(10))
+    {
+        app.update(0.05);
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    if let Some(t) = arg("--at=").and_then(|s| s.parse::<f64>().ok()) {
+        app.player.audio.set_playing(true);
+        app.player.seek(t);
+    }
+    for _ in 0..90 {
+        app.update(0.05);
+        app.render(&mut r);
+    }
+    r.g.read_pixels().save(&path).map_err(|e| e.to_string())?;
     eprintln!("wrote {}", path.display());
     Ok(())
 }
@@ -213,120 +229,48 @@ fn run_screenshot(path: PathBuf) -> Result<(), String> {
 fn run_self_test() -> Result<(), String> {
     log::info("self-test: display + GLES init");
     log::log_display_env();
-    configure_sdl_kiosk_hints();
-    let shader_root = shader_dir();
-    log::info(format!("shaders: {}", shader_root.display()));
-    if !shader_root.is_dir() {
-        return Err(format!("shader dir missing: {}", shader_root.display()));
-    }
-    for name in [
-        "fullscreen.vert",
-        "rounded.frag",
-        "solid.frag",
-        "textured.frag",
-    ] {
-        let p = shader_root.join(name);
-        if !p.is_file() {
-            return Err(format!("missing shader: {}", p.display()));
-        }
-    }
-    let sdl = sdl2::init().map_err(|e| e.to_string())?;
-    let video = sdl.video().map_err(|e| e.to_string())?;
-    let gl_attr = video.gl_attr();
-    gl_attr.set_context_profile(GLProfile::GLES);
-    gl_attr.set_context_version(3, 0);
-    let mut base = video.window("BitChord Self Test", 64, 64);
-    let window = base.opengl().hidden().build().map_err(|e| e.to_string())?;
-    let _ctx = window.gl_create_context().map_err(|e| e.to_string())?;
-    let gl = Rc::new(unsafe {
-        glow::Context::from_loader_function(|s| video.gl_get_proc_address(s) as *const _)
-    });
-    let _renderer = render::Renderer::new(gl, shader_root)?;
-    log::info("self-test OK (GLES + shaders)");
+    let sdl = sdl2::init()?;
+    let video = sdl.video()?;
+    gl_attributes(&video);
+    let window = video
+        .window("BitChord Self Test", 64, 64)
+        .opengl()
+        .hidden()
+        .build()
+        .map_err(|e| e.to_string())?;
+    let _ctx = window.gl_create_context()?;
+    let mut r = renderer(&video, &window)?;
+    let mut app = Shell::new(&r, None);
+    app.render(&mut r);
+    log::info("self-test OK (GLES + fonts + UI)");
     Ok(())
 }
 
-fn configure_sdl_kiosk_hints() {
-    let _ = sdl2::hint::set("SDL_IME_SHOW_UI", "0");
-    let _ = sdl2::hint::set("SDL_IME_INTERNAL_EDITING", "0");
-    let _ = sdl2::hint::set("SDL_VIDEO_MINIMIZE_ON_FOCUS_LOSS", "0");
-    let _ = sdl2::hint::set("SDL_TOUCH_MOUSEID", "");
-    let _ = sdl2::hint::set("SDL_VIDEO_WAYLAND_WM_CLASS", "bitchord-shell");
-}
-
-fn want_fullscreen_window() -> bool {
-    if std::env::var("BITCHORD_SHELL_PREVIEW")
-        .map(|v| v == "1")
-        .unwrap_or(false)
-    {
+fn want_fullscreen() -> bool {
+    if std::env::var("BITCHORD_SHELL_PREVIEW").is_ok_and(|v| v == "1") {
         return false;
     }
-    match std::env::var("BITCHORD_SHELL_FULLSCREEN") {
-        Ok(v) if v == "0" || v.eq_ignore_ascii_case("false") => false,
-        _ => true,
-    }
-}
-
-fn parse_scale() -> f32 {
-    std::env::args()
-        .find_map(|a| a.strip_prefix("--scale=").map(|s| s.parse().unwrap_or(1.0)))
-        .unwrap_or(1.0_f32)
-        .clamp(0.5_f32, 3.0_f32)
-}
-
-fn to_design(x: f32, y: f32, dw: u32, dh: u32) -> (f32, f32) {
-    (
-        x * W / dw.max(1) as f32,
-        y * H / dh.max(1) as f32,
+    !matches!(
+        std::env::var("BITCHORD_SHELL_FULLSCREEN").as_deref(),
+        Ok("0" | "false")
     )
 }
 
-fn shader_dir() -> PathBuf {
-    if let Ok(p) = std::env::var("BITCHORD_SHADER_DIR") {
-        let path = PathBuf::from(&p);
-        if path.is_dir() {
-            return path;
-        }
-    }
-    const SYSTEM: &str = "/usr/share/bitchord-shell/shaders";
-    if PathBuf::from(SYSTEM).is_dir() {
-        return PathBuf::from(SYSTEM);
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            let next_to_bin = dir.join("bitchord-shell-shaders");
-            if next_to_bin.is_dir() {
-                return next_to_bin;
-            }
-            if let Some(repo) = dir.parent() {
-                let repo_shaders = repo.join("shaders");
-                if repo_shaders.is_dir() {
-                    return repo_shaders;
-                }
-            }
-        }
-    }
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("shaders")
-}
-
 fn run_sync_indexer() -> Result<(), String> {
-    use crate::system::sync::{inbox_paths, promote_inbox_once};
-    use std::thread;
-    use std::time::Duration;
     let interval = std::env::var("BITCHORD_SYNC_INTERVAL_SECS")
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(3u64);
-    let (inbox, library) = inbox_paths();
+    let (inbox, library) = system::sync::inbox_paths();
     eprintln!(
         "bitchord-shell --sync-indexer: {} → {}",
         inbox.display(),
         library.display()
     );
     loop {
-        if let Err(e) = promote_inbox_once() {
+        if let Err(e) = system::sync::promote_inbox_once() {
             eprintln!("sync error: {e}");
         }
-        thread::sleep(Duration::from_secs(interval));
+        std::thread::sleep(Duration::from_secs(interval));
     }
 }

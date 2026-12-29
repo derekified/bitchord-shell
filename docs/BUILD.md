@@ -10,7 +10,7 @@ BITCHORD_SHELL_PREVIEW=1 ./target/release/bitchord-shell --self-test
 ./target/release/bitchord-shell --screenshot=/tmp/bitchord-shell.png
 ```
 
-On a phone, the shell regenerates the wallpaper and blur chain at **native drawable resolution** (up to 2160px wide) so GLES is not upscaling a 750×1334 texture. Touch/mouse coords use drawable size, not `--scale`.
+The shell lays out in iOS points and renders at the native drawable resolution.
 
 ## Cross-build (same as CI)
 
@@ -26,7 +26,7 @@ cargo build --release --target aarch64-unknown-linux-gnu --locked
 ./scripts/package-aarch64-dist.sh target/aarch64-unknown-linux-gnu/release/bitchord-shell
 ```
 
-Tarball **must** list `shaders/` (GLES sources are not embedded in the binary).
+Shaders and design tokens are embedded in the binary.
 
 ## On-device display check
 
@@ -34,7 +34,6 @@ Tarball **must** list `shaders/` (GLES sources are not embedded in the binary).
 export SDL_VIDEODRIVER=wayland
 export XDG_RUNTIME_DIR=/run/user/$(id -u)
 export WAYLAND_DISPLAY=wayland-1   # hyprctl → actual name
-export BITCHORD_SHADER_DIR=$HOME/bitchord-shell/shaders
 
 bitchord-shell --self-test
 bitchord-shell 2>&1 | tee /tmp/bitchord-shell.log
@@ -43,12 +42,10 @@ bitchord-shell 2>&1 | tee /tmp/bitchord-shell.log
 Expected stderr lines:
 
 ```
-[bitchord-shell] bitchord-shell 0.2.0
-[bitchord-shell] shaders: /usr/share/bitchord-shell/shaders
-[bitchord-shell] window logical=… drawable=…
+[bitchord-shell] bitchord-shell 0.3.0
+[bitchord-shell] framebuffer …
+[bitchord-shell] font: /usr/share/bitchord-shell/fonts/sf_pro_display_regular.otf
 ```
-
-If drawable is much larger than 750×1334, recent builds map the full framebuffer (not a blank margin).
 
 ## systemd
 
@@ -61,7 +58,7 @@ sudo bitchord-force-start.sh
 
 | Symptom | Cause | Fix |
 |--------|--------|-----|
-| Instant exit code 1 | Missing shaders path | Install `shaders/` to `/usr/share/bitchord-shell/shaders` or set `BITCHORD_SHADER_DIR` |
-| Black / empty screen | Viewport was 750×1334 on full-HD phone | Update binary; check drawable= log line |
+| Plain font or fallback icons | SF Pro missing | `sudo bitchord-fetch-fonts.sh /usr/share/bitchord-shell/fonts` |
+| Black / empty screen | Outdated binary | `./scripts/setup-phone.sh --pull` |
 | OSK only (Omarchy) | Quickshell / a11y keyboard | `./scripts/remove-omarchy-mobile-shell.sh` |
 | No Wayland | SSH only | Unlock phone UI; check `WAYLAND_DISPLAY` |

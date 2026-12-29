@@ -21,8 +21,7 @@ extract_from_tgz() {
   local tgz="$1"
   [[ -f "$tgz" ]] || return 1
   echo "==> Extract bitchord-shell from $tgz"
-  tar -xzf "$tgz" -C "$REPO_ROOT" bitchord-shell shaders 2>/dev/null || \
-    tar -xzf "$tgz" -C "$REPO_ROOT" bitchord-shell
+  tar -xzf "$tgz" -C "$REPO_ROOT" bitchord-shell
   chmod +x "$OUT"
   return 0
 }
@@ -61,18 +60,31 @@ build_on_device() {
   install -Dm755 "$REPO_ROOT/target/release/bitchord-shell" "$OUT"
 }
 
-if have_binary; then
+WANT="$(sed -n 's/^version = "\(.*\)"/\1/p' "$REPO_ROOT/Cargo.toml" 2>/dev/null | head -1 || true)"
+current() {
+  have_binary || return 1
+  [[ -z "$WANT" ]] && return 0
+  [[ "$("$OUT" --version 2>&1)" == "bitchord-shell $WANT" ]]
+}
+
+if current; then
   file "$OUT"
   exit 0
 fi
+if have_binary; then
+  echo "==> Replacing outdated bitchord-shell binary"
+  rm -f "$OUT" "$REPO_ROOT/$TARBALL_NAME"
+fi
 
 try_local_tarballs || true
+current || rm -f "$OUT"
 if have_binary; then
   file "$OUT"
   exit 0
 fi
 
 download_release_tarball 2>/dev/null || true
+current || rm -f "$OUT"
 if have_binary; then
   file "$OUT"
   exit 0

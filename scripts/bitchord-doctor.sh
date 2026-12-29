@@ -14,7 +14,7 @@ fi
 echo
 
 echo "--- Binaries ---"
-for b in /usr/bin/bitchord-shell /usr/bin/bitchord; do
+for b in /usr/bin/bitchord-shell; do
   if [[ -x "$b" ]]; then
     file "$b"
   else
@@ -39,7 +39,6 @@ echo
 echo "--- systemd ---"
 systemctl is-enabled bitchord-shell.service 2>/dev/null || echo "bitchord-shell not enabled"
 systemctl is-active bitchord-shell.service 2>/dev/null || echo "bitchord-shell not active"
-systemctl is-active bitchord-player.service 2>/dev/null || echo "bitchord-player not active (ok if SKIP_PLAYER install)"
 echo
 
 echo "--- Recent logs (shell) ---"
@@ -47,11 +46,10 @@ journalctl -u bitchord-shell.service -n 15 --no-pager 2>/dev/null || true
 echo
 
 echo "--- Recent logs (player) ---"
-journalctl -u bitchord-player.service -n 15 --no-pager 2>/dev/null || true
 echo
 
 echo "Fix checklist:"
 echo "  1. Phone logged into Wayland session (not SSH-only multi-user)."
 echo "  2. BITCHORD_SESSION_USER in player.env = that login name (id -un on console)."
-echo "  3. sudo systemctl restart bitchord-player bitchord-shell"
+echo "  3. sudo systemctl restart bitchord-shell"
 echo "  4. journalctl -u bitchord-shell -f"

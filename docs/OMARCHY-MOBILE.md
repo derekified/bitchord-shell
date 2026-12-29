@@ -124,16 +124,14 @@ sudo BITCHORD_SHELL_BIN="$HOME/bitchord-shell/bitchord-shell" ./scripts/install-
 
 ### Blank or “empty” screen after switching
 
-The shell is **not** a second home screen. In player mode it is a **transparent overlay**; **native `bitchord`** must be running fullscreen underneath (`bitchord-player.service`). If the player is stopped you will only see the status strip over whatever the compositor shows.
-
-Install the native player per [BITCHORD-NATIVE.md](./BITCHORD-NATIVE.md), then:
+Check the log and make sure the current binary is installed:
 
 ```bash
-sudo systemctl start bitchord-player bitchord-shell
-journalctl -u bitchord-player -u bitchord-shell -f
+journalctl -u bitchord-shell -f
+./scripts/setup-phone.sh --pull
 ```
 
-Status-bar icons come from a theme `.deb` via `bitchord-extract-deb-icons.sh` → `/usr/share/bitchord-shell/status-icons` (see ARCHITECTURE.md).
+Theme icons come from a `.deb` via `sudo bitchord-extract-deb-assets.sh theme.deb` (see ARCHITECTURE.md).
 
 Optional Hyprland fullscreen pin: copy [config/hypr/bitchord-shell.conf](../config/hypr/bitchord-shell.conf) into `~/.config/hypr/conf.d/`.
 

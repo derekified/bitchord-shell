@@ -1,5 +1,5 @@
 [Unit]
-Description=BitChord OS shell chrome (status bar + settings)
+Description=BitChord shell (Now Playing, status bar, settings)
 After=graphical.target network.target
 Wants=network.target
 

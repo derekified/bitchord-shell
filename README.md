@@ -1,27 +1,36 @@
 # BitChord Shell
 
-**GitHub:** https://github.com/derekified/bitchord-shell  
-**Origin:** https://origin.cursor.com/doruk-aydin/tmp-515682d61ebf5f49
+A native Linux music-player shell for [OrchardLinux](https://github.com/OrchardLinux/archlinuxarm). It shows a Now Playing screen modeled on [TeamBitChord/BitChord](https://github.com/TeamBitChord/BitChord) and iOS 27 style settings for Wi-Fi, Bluetooth, and Mac-to-phone music sync.
 
-**BitChord kiosk shell** for [OrchardLinux](https://github.com/OrchardLinux/archlinuxarm): native **Linux BitChord** ([TeamBitChord/BitChord](https://github.com/TeamBitChord/BitChord), Compose/JVM) as the fullscreen player, plus **iOS 27** chrome for Wi‑Fi, Bluetooth, and Mac→phone sync.
-
-**Not Android / Waydroid / BitChord-PC (Electron).** Player setup: [docs/BITCHORD-NATIVE.md](./docs/BITCHORD-NATIVE.md)
-
-See [ARCHITECTURE.md](./ARCHITECTURE.md). **Phone one-shot:** `cd ~/bitchord-shell && ./scripts/setup-phone.sh` ([INSTALL-PHONE.md](./INSTALL-PHONE.md) for details).
-
-## Quick start (desktop preview)
+## Install on the phone
 
 ```bash
-sudo pacman -S --needed sdl2 mesa libglvnd wayland
-cargo build --release
-BITCHORD_SHELL_PREVIEW=1 ./target/release/bitchord-shell --scale=1.5
+cd ~/bitchord-shell
+./scripts/setup-phone.sh --pull
+# with a theme .deb:
+./scripts/setup-phone.sh --theme ~/Solid-Glass.deb
 ```
 
-## OrchardLinux device
+## Desktop preview
 
-1. Install **native** `bitchord` + CI `bitchord-shell` via [INSTALL-PHONE.md](./INSTALL-PHONE.md).
-2. Packages: `sdl2`, `mesa`, `wayland`, `networkmanager`, `bluez`, `samba`, `jre-openjdk` — **no** `waydroid`.
+```bash
+./scripts/fetch-fonts.sh
+cargo build --release
+BITCHORD_SHELL_PREVIEW=1 BITCHORD_SYNC_LIBRARY=~/Music ./target/release/bitchord-shell
+```
+
+Screenshots: `BITCHORD_SHELL_START_MODE=queue ./target/release/bitchord-shell --screenshot=out.png`. Modes: `lyrics`, `queue`, `more`, `output`, `library`, `settings`, `wifi`, `bluetooth`, `sync`, `join`.
+
+## Using it
+
+- Tap or swipe down from the status bar to open Settings.
+- Swipe up from the home indicator to return to Now Playing.
+- Tap the grabber above the artwork to open the library.
+- Swipe left or right on the artwork to skip tracks.
+- Drop songs into the `bitchord-inbox` Samba share. A `.lrc` file with the same name supplies synced lyrics; otherwise lyrics come from LRCLIB.
+
+See [ARCHITECTURE.md](./ARCHITECTURE.md) and [INSTALL-PHONE.md](./INSTALL-PHONE.md).
 
 ## License
 
-MIT
+MIT. Design tokens are from [ios27-design-system](https://github.com/seunghan91/ios27-design-system) (MIT). Fallback icons are from Lucide (ISC).

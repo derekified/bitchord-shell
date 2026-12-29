@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Install BitChord shell on OrchardLinux / Arch Linux ARM (SSH).
 # Does NOT compile Rust. Does NOT install Android/Waydroid.
-# You must supply a prebuilt bitchord-shell AND a native Linux bitchord binary.
 set -euo pipefail
 
 if [[ "${EUID:-0}" -ne 0 ]]; then
@@ -19,8 +18,6 @@ else
 fi
 
 BIN_SRC="${BITCHORD_SHELL_BIN:-}"
-NATIVE_BIN="${BITCHORD_NATIVE_BIN:-}"
-SKIP_PLAYER="${BITCHORD_SKIP_PLAYER:-0}"
 INSTALL_ICONS="${BITCHORD_STATUS_ICONS_SRC:-}"
 SESSION_USER="${BITCHORD_SESSION_USER:-}"
 if [[ -z "$SESSION_USER" ]]; then
@@ -42,8 +39,7 @@ fi
 echo "==> Packages (no Rust, no Waydroid)"
 pacman -S --needed --noconfirm \
   sdl2 mesa libglvnd wayland \
-  networkmanager bluez bluez-utils samba \
-  jre-openjdk
+  networkmanager bluez bluez-utils samba curl
 
 echo "==> bitchord-shell (chrome)"
 resolve_shell_bin() {
@@ -96,25 +92,12 @@ fi
 
 install -Dm755 "$BIN_SRC" /usr/bin/bitchord-shell
 
-if [[ "$SKIP_PLAYER" != "1" ]]; then
-  echo "==> Native BitChord player"
-  if [[ -n "$NATIVE_BIN" && -x "$NATIVE_BIN" ]]; then
-    install -Dm755 "$NATIVE_BIN" /usr/bin/bitchord
-  elif [[ -x "$REPO_ROOT/bitchord" ]]; then
-    install -Dm755 "$REPO_ROOT/bitchord" /usr/bin/bitchord
-  elif command -v bitchord >/dev/null; then
-    echo "Using existing /usr/bin/bitchord"
-  else
-    echo "No native bitchord binary. Build from TeamBitChord/BitChord (see docs/BITCHORD-NATIVE.md)," >&2
-    echo "then re-run with BITCHORD_NATIVE_BIN=/path/to/bitchord or BITCHORD_SKIP_PLAYER=1 for shell-only." >&2
-    exit 1
-  fi
-fi
+systemctl disable --now bitchord-player.service 2>/dev/null || true
+rm -f /etc/systemd/system/bitchord-player.service /usr/local/bin/bitchord-launch-native.sh
 
 echo "==> Units and helpers"
 install -Dm755 "$REPO_ROOT/scripts/bitchord-wayland-env.sh" /usr/local/bin/bitchord-wayland-env.sh
 install -Dm755 "$REPO_ROOT/scripts/bitchord-shell-launch.sh" /usr/local/bin/bitchord-shell-launch.sh
-install -Dm755 "$REPO_ROOT/scripts/bitchord-launch-native.sh" /usr/local/bin/bitchord-launch-native.sh
 install -Dm755 "$REPO_ROOT/scripts/bitchord-doctor.sh" /usr/local/bin/bitchord-doctor
 install -Dm755 "$REPO_ROOT/scripts/ensure-bitchord-shell-binary.sh" /usr/local/bin/ensure-bitchord-shell-binary
 install -Dm755 "$REPO_ROOT/scripts/bitchord-stop-all.sh" /usr/local/bin/bitchord-stop-all.sh
@@ -133,11 +116,10 @@ install -Dm755 "$REPO_ROOT/scripts/omarchy-restart-shell-stub" /usr/local/bin/om
 install -Dm755 "$REPO_ROOT/scripts/remove-omarchy-mobile-shell.sh" /usr/local/bin/bitchord-remove-omarchy-shell
 install -Dm755 "$REPO_ROOT/scripts/extract-deb-icons.sh" /usr/local/bin/bitchord-extract-deb-icons.sh
 install -Dm755 "$REPO_ROOT/scripts/extract-deb-assets.sh" /usr/local/bin/bitchord-extract-deb-assets.sh
+install -Dm755 "$REPO_ROOT/scripts/fetch-fonts.sh" /usr/local/bin/bitchord-fetch-fonts.sh
 install -Dm644 "$REPO_ROOT/system/bitchord-shell.service" /etc/systemd/system/bitchord-shell.service
 install -Dm644 "$REPO_ROOT/system/bitchord-sync.service" /etc/systemd/system/bitchord-sync.service
-install -Dm644 "$REPO_ROOT/system/bitchord-player.service" /etc/systemd/system/bitchord-player.service
 install -Dm644 "$REPO_ROOT/system/samba-inbox.conf.snippet" /etc/samba/bitchord-inbox.conf
-install -Dm644 "$REPO_ROOT/docs/BITCHORD-NATIVE.md" /usr/share/doc/bitchord-shell/BITCHORD-NATIVE.md
 mkdir -p /etc/bitchord
 if [[ -n "$SESSION_USER" && -n "$SESSION_UID" ]] && \
    { [[ ! -f /etc/bitchord/player.env ]] || [[ "${BITCHORD_REWRITE_PLAYER_ENV:-}" == "1" ]]; }; then
@@ -147,7 +129,6 @@ BITCHORD_SESSION_USER=$SESSION_USER
 XDG_RUNTIME_DIR=/run/user/$SESSION_UID
 WAYLAND_DISPLAY=wayland-0
 BITCHORD_LIBRARY_PATH=/var/lib/bitchord/Music/Library
-# BITCHORD_PLAYER_ARGS='--fullscreen --kiosk'
 ENV
 elif [[ ! -f /etc/bitchord/player.env ]]; then
   cat >/etc/bitchord/player.env <<'ENV'
@@ -162,23 +143,20 @@ fi
 echo "==> Data dirs"
 id -u bitchord &>/dev/null || useradd -r -m -d /var/lib/bitchord bitchord
 mkdir -p /var/lib/bitchord/Music/{Inbox,Library}
-install -dm755 /usr/share/bitchord-shell/status-icons
-install -dm755 /usr/share/bitchord-shell/icons /usr/share/bitchord-shell/fonts
+install -dm755 /usr/share/bitchord-shell/fonts /usr/share/bitchord-shell/theme
+if compgen -G "$REPO_ROOT/assets/fonts/*.otf" >/dev/null; then
+  install -m644 "$REPO_ROOT"/assets/fonts/*.otf /usr/share/bitchord-shell/fonts/
+fi
+/usr/local/bin/bitchord-fetch-fonts.sh /usr/share/bitchord-shell/fonts || echo "Could not download SF Pro; using system fonts." >&2
 THEME_DEB="${BITCHORD_THEME_DEB:-}"
+if [[ -z "$THEME_DEB" ]]; then
+  THEME_DEB="$(find "$REPO_ROOT" -maxdepth 1 -name '*.deb' | head -1)"
+fi
 if [[ -n "$THEME_DEB" && -f "$THEME_DEB" ]]; then
-  echo "==> Extract iOS theme .deb (icons + SF Pro)"
-  /usr/local/bin/bitchord-extract-deb-assets.sh "$THEME_DEB" /usr/share/bitchord-shell/icons || true
-  if [[ -d /usr/share/bitchord-shell/icons/fonts ]]; then
-    cp -a /usr/share/bitchord-shell/icons/fonts/. /usr/share/bitchord-shell/fonts/
-  fi
-fi
-if [[ -d "$REPO_ROOT/shaders" ]]; then
-  rm -rf /usr/share/bitchord-shell/shaders
-  cp -a "$REPO_ROOT/shaders" /usr/share/bitchord-shell/shaders
-fi
-if [[ -d "$REPO_ROOT/assets" ]]; then
-  rm -rf /usr/share/bitchord-shell/assets
-  cp -a "$REPO_ROOT/assets" /usr/share/bitchord-shell/assets
+  echo "==> Extract theme $THEME_DEB"
+  /usr/local/bin/bitchord-extract-deb-assets.sh "$THEME_DEB" /usr/share/bitchord-shell/theme || true
+elif [[ -d "$REPO_ROOT/assets/theme" ]]; then
+  cp -a "$REPO_ROOT/assets/theme/." /usr/share/bitchord-shell/theme/
 fi
 chown -R bitchord:bitchord /var/lib/bitchord
 if [[ -n "$SESSION_USER" ]]; then
@@ -186,7 +164,7 @@ if [[ -n "$SESSION_USER" ]]; then
   chmod -R g+rwX /var/lib/bitchord/Music
 fi
 if [[ -n "$INSTALL_ICONS" && -d "$INSTALL_ICONS" ]]; then
-  cp -a "$INSTALL_ICONS/." /usr/share/bitchord-shell/status-icons/
+  cp -a "$INSTALL_ICONS/." /usr/share/bitchord-shell/theme/
 fi
 
 grep -q 'bitchord-inbox.conf' /etc/samba/smb.conf 2>/dev/null || \
@@ -196,7 +174,6 @@ systemctl enable --now NetworkManager bluetooth 2>/dev/null || true
 systemctl enable smb 2>/dev/null || true
 
 echo "==> Quit old shell/player and force-start BitChord"
-export BITCHORD_SKIP_PLAYER="$SKIP_PLAYER"
 if ! /usr/local/bin/bitchord-force-start.sh; then
   echo "Note: force-start failed (often: no Wayland yet). Unlock the display, then: sudo bitchord-force-start.sh" >&2
 fi
@@ -214,10 +191,9 @@ UI still needs an active Wayland session (unlock the phone display).
 Session user: ${SESSION_USER:-set BITCHORD_SESSION_USER in /etc/bitchord/player.env}
 
   bitchord-doctor
-  journalctl -u bitchord-shell -u bitchord-player -f
+  journalctl -u bitchord-shell -f
   sudo bitchord-force-start.sh
 
 BitChord local library: /var/lib/bitchord/Music/Library
-See /usr/share/doc/bitchord-shell/BITCHORD-NATIVE.md
 
 MSG

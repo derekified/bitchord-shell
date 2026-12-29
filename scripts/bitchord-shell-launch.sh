@@ -18,31 +18,6 @@ if [[ -z "$SESSION_USER" ]]; then
 fi
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-# shellcheck source=bitchord-pick-sdl-driver.sh
-source "${SCRIPT_DIR}/bitchord-pick-sdl-driver.sh" 2>/dev/null || \
-  source /usr/local/bin/bitchord-pick-sdl-driver.sh 2>/dev/null || \
-  export SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-wayland}"
-export SDL_VIDEO_FULLSCREEN="${SDL_VIDEO_FULLSCREEN:-1}"
-export BITCHORD_ICON_DIR="${BITCHORD_ICON_DIR:-/usr/share/bitchord-shell/icons}"
-export BITCHORD_STATUS_ICONS="${BITCHORD_STATUS_ICONS:-/usr/share/bitchord-shell/icons/status-icons}"
-export BITCHORD_FONT_DIR="${BITCHORD_FONT_DIR:-/usr/share/bitchord-shell/fonts}"
-if [[ -z "${BITCHORD_SHADER_DIR:-}" ]]; then
-  if [[ -d /usr/share/bitchord-shell/shaders ]]; then
-    BITCHORD_SHADER_DIR=/usr/share/bitchord-shell/shaders
-  elif [[ -d "${HOME:-/root}/bitchord-shell/shaders" ]]; then
-    BITCHORD_SHADER_DIR="${HOME:-/root}/bitchord-shell/shaders"
-  else
-    BITCHORD_SHADER_DIR=/usr/share/bitchord-shell/shaders
-  fi
-  export BITCHORD_SHADER_DIR
-fi
-export BITCHORD_SHELL_FULLSCREEN="${BITCHORD_SHELL_FULLSCREEN:-1}"
-# Shell is a transparent overlay; native BitChord must be the fullscreen surface below.
-export BITCHORD_SHELL_PASSTHROUGH="${BITCHORD_SHELL_PASSTHROUGH:-1}"
-export BITCHORD_ASSETS_DIR="${BITCHORD_ASSETS_DIR:-/usr/share/bitchord-shell/assets}"
-if ! systemctl is-active --quiet bitchord-player.service 2>/dev/null; then
-  echo "bitchord-shell-launch: bitchord-player not active — start it or see docs/BITCHORD-NATIVE.md" >&2
-fi
 
 wait_for_wayland() {
   local i
@@ -58,6 +33,12 @@ wait_for_wayland() {
 }
 
 wait_for_wayland
+
+# shellcheck source=bitchord-pick-sdl-driver.sh
+source "${SCRIPT_DIR}/bitchord-pick-sdl-driver.sh" 2>/dev/null || \
+  source /usr/local/bin/bitchord-pick-sdl-driver.sh 2>/dev/null || \
+  export SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-wayland}"
+SESSION_HOME="$(getent passwd "$SESSION_USER" | cut -d: -f6)"
 
 SUPPRESS="$SCRIPT_DIR/bitchord-suppress-omarchy-osk.sh"
 [[ -f "$SUPPRESS" ]] || SUPPRESS=/usr/local/bin/bitchord-suppress-omarchy-osk.sh
@@ -77,11 +58,11 @@ exec "${RUN_AS[@]}" env \
   SDL_IME_SHOW_UI=0 \
   SDL_IME_INTERNAL_EDITING=0 \
   SDL_VIDEODRIVER="$SDL_VIDEODRIVER" \
-  SDL_VIDEO_FULLSCREEN="$SDL_VIDEO_FULLSCREEN" \
-  BITCHORD_STATUS_ICONS="$BITCHORD_STATUS_ICONS" \
-  BITCHORD_SHADER_DIR="$BITCHORD_SHADER_DIR" \
-  BITCHORD_SHELL_FULLSCREEN="$BITCHORD_SHELL_FULLSCREEN" \
-  BITCHORD_SHELL_PASSTHROUGH="$BITCHORD_SHELL_PASSTHROUGH" \
+  HOME="$SESSION_HOME" \
+  BITCHORD_ICON_DIR="${BITCHORD_ICON_DIR:-/usr/share/bitchord-shell/theme}" \
+  BITCHORD_FONT_DIR="${BITCHORD_FONT_DIR:-/usr/share/bitchord-shell/fonts}" \
+  BITCHORD_LIBRARY_PATH="${BITCHORD_LIBRARY_PATH:-/var/lib/bitchord/Music/Library}" \
+  BITCHORD_SHELL_FULLSCREEN="${BITCHORD_SHELL_FULLSCREEN:-1}" \
   XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-}" \
   WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-}" \
   /usr/bin/bitchord-shell "$@"

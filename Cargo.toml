@@ -1,8 +1,8 @@
 [package]
 name = "bitchord-shell"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
-description = "BitChord kiosk shell for Arch Linux ARM — iOS 27 settings chrome, status bar, NM/BlueZ bridges"
+description = "Native Linux BitChord Now Playing shell with iOS 27 settings"
 license = "MIT"
 readme = "README.md"
 default-run = "bitchord-shell"
@@ -15,15 +15,15 @@ path = "src/main.rs"
 bytemuck = { version = "1", features = ["derive"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 glow = "0.16"
-image = { version = "0.24", default-features = false, features = ["png"] }
+image = { version = "0.24", default-features = false, features = ["png", "jpeg"] }
 sdl2 = { version = "0.38" }
 serde_json = "1"
 fontdue = "0.7"
+symphonia = { version = "=0.5.4", features = ["aac", "alac", "isomp4", "mp3"] }
 
 [profile.release]
-opt-level = "z"
-lto = true
-codegen-units = 1
+opt-level = 2
+lto = "thin"
 strip = true
 
 [profile.dev]
