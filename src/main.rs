@@ -1,5 +1,6 @@
 mod app;
 mod design;
+mod icons;
 mod gesture;
 mod ios27;
 mod layout;
@@ -87,6 +88,7 @@ fn run() -> Result<(), String> {
     let shader_root = shader_dir();
     log::info(format!("shaders: {}", shader_root.display()));
     log::info(format!("assets: {}", design::assets_dir().display()));
+    log::info(format!("icons: {}", icons::icon_dir().display()));
     let mut renderer = render::Renderer::new(gl.clone(), shader_root)?;
     renderer.set_framebuffer_size(dw, dh);
     let mut app = App::new();

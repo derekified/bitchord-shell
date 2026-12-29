@@ -1,147 +1,286 @@
+use fontdue::{Font, FontSettings};
 use glow::HasContext;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 pub struct TextEngine {
-    atlas: glow::Texture,
-    gl: Rc<glow::Context>,
+  atlas: glow::Texture,
+  gl: Rc<glow::Context>,
+  font: Font,
+  font_label: String,
+  cache: HashMap<(char, u32), GlyphSlot>,
+  atlas_w: i32,
+  atlas_h: i32,
+  pen_x: u32,
+  pen_y: u32,
+  row_h: u32,
+}
+
+struct GlyphSlot {
+  u0: f32,
+  v0: f32,
+  u1: f32,
+  v1: f32,
+  advance: f32,
+  bearing_x: f32,
+  bearing_y: f32,
+  width: f32,
+  height: f32,
 }
 
 impl TextEngine {
-    pub fn new(gl: Rc<glow::Context>) -> Self {
-        let data = build_font_atlas();
-        let atlas = upload_atlas(&gl, 1280, 128, &data);
-        Self { atlas, gl }
-    }
+  pub fn new(gl: Rc<glow::Context>) -> Result<Self, String> {
+    let (bytes, label) = load_sf_pro_font()?;
+    let font = Font::from_bytes(bytes, FontSettings {
+      scale: 48.0,
+      ..FontSettings::default()
+    })
+    .map_err(|e| e.to_string())?;
+    crate::log::info(format!("font: {label}"));
+    let atlas_w = 2048;
+    let atlas_h = 2048;
+    let atlas = upload_atlas(&gl, atlas_w, atlas_h, &vec![0u8; (atlas_w * atlas_h * 4) as usize]);
+    Ok(Self {
+      atlas,
+      gl,
+      font,
+      font_label: label,
+      cache: HashMap::new(),
+      atlas_w,
+      atlas_h,
+      pen_x: 0,
+      pen_y: 0,
+      row_h: 0,
+    })
+  }
 
-    pub fn measure(&self, text: &str, size: f32) -> f32 {
-        text.len() as f32 * size * 0.55
-    }
+  fn scale_for(&self, size: f32, px_scale: f32) -> f32 {
+    (size * px_scale).max(12.0)
+  }
 
-    pub fn draw(
-        &self,
-        mut draw: impl FnMut(glow::Texture, f32, f32, f32, f32, [f32; 4]),
-        x: f32,
-        y: f32,
-        text: &str,
-        size: f32,
-    ) {
-        let mut cx = x;
-        let cell = size * 0.55;
-        for ch in text.chars() {
-            let idx = char_index(ch);
-            if idx < 0 {
-                cx += cell * 0.35;
-                continue;
-            }
-            let u0 = (idx as f32 * 64.0) / 1280.0;
-            let u1 = u0 + 64.0 / 1280.0;
-            draw(self.atlas, cx, y, cell, size, [u0, 0.0, u1, 1.0]);
-            cx += cell;
+  fn ensure_glyph(&mut self, ch: char, size: f32, px_scale: f32) -> GlyphSlot {
+    let px = self.scale_for(size, px_scale) as u32;
+    let key = (ch, px);
+    if let Some(g) = self.cache.get(&key) {
+      return g.clone();
+    }
+    let (metrics, bitmap) = self.font.rasterize(ch, px as f32);
+    let gw = metrics.width.max(1);
+    let gh = metrics.height.max(1);
+    if self.pen_x + gw as u32 + 2 > self.atlas_w as u32 {
+      self.pen_x = 0;
+      self.pen_y += self.row_h + 2;
+      self.row_h = 0;
+    }
+    if self.pen_y + gh as u32 + 2 > self.atlas_h as u32 {
+      self.pen_x = 0;
+      self.pen_y = 0;
+      self.row_h = 0;
+      self.cache.clear();
+    }
+    let ox = self.pen_x;
+    let oy = self.pen_y;
+    self.blit_glyph(ox, oy, gw, gh, &bitmap);
+    self.pen_x += gw as u32 + 2;
+    self.row_h = self.row_h.max(gh as u32);
+    let slot = GlyphSlot {
+      u0: ox as f32 / self.atlas_w as f32,
+      v0: oy as f32 / self.atlas_h as f32,
+      u1: (ox + gw as u32) as f32 / self.atlas_w as f32,
+      v1: (oy + gh as u32) as f32 / self.atlas_h as f32,
+      advance: metrics.advance_width * size / px as f32,
+      bearing_x: metrics.xmin as f32 * size / px as f32,
+      bearing_y: metrics.ymin as f32 * size / px as f32,
+      width: gw as f32 * size / px as f32,
+      height: gh as f32 * size / px as f32,
+    };
+    self.cache.insert(key, slot.clone());
+    slot
+  }
+
+  fn blit_glyph(&self, ox: u32, oy: u32, gw: usize, gh: usize, alpha: &[u8]) {
+    let mut scratch = vec![0u8; gw * gh * 4];
+    for y in 0..gh {
+      for x in 0..gw {
+        let a = alpha[y * gw + x];
+        let i = (y * gw + x) * 4;
+        scratch[i] = 255;
+        scratch[i + 1] = 255;
+        scratch[i + 2] = 255;
+        scratch[i + 3] = a;
+      }
+    }
+    unsafe {
+      self.gl.bind_texture(glow::TEXTURE_2D, Some(self.atlas));
+      self.gl.tex_sub_image_2d(
+        glow::TEXTURE_2D,
+        0,
+        ox as i32,
+        oy as i32,
+        gw as i32,
+        gh as i32,
+        glow::RGBA,
+        glow::UNSIGNED_BYTE,
+        glow::PixelUnpackData::Slice(Some(&scratch)),
+      );
+    }
+  }
+
+  pub fn measure(&mut self, text: &str, size: f32, px_scale: f32) -> f32 {
+    let mut w = 0.0_f32;
+    for ch in text.chars() {
+      let g = self.ensure_glyph(ch, size, px_scale);
+      w += g.advance;
+    }
+    w
+  }
+
+  pub fn draw(
+    &mut self,
+    mut draw: impl FnMut(glow::Texture, f32, f32, f32, f32, [f32; 4], f32),
+    x: f32,
+    y: f32,
+    text: &str,
+    size: f32,
+    px_scale: f32,
+    alpha: f32,
+  ) {
+    let mut cx = x;
+    let baseline = y + size * 0.82;
+    for ch in text.chars() {
+      let g = self.ensure_glyph(ch, size, px_scale);
+      let gx = cx + g.bearing_x;
+      let gy = baseline + g.bearing_y;
+      draw(
+        self.atlas,
+        gx,
+        gy,
+        g.width,
+        g.height,
+        [g.u0, g.v0, g.u1, g.v1],
+        alpha,
+      );
+      cx += g.advance;
+    }
+  }
+
+  pub fn font_name(&self) -> &str {
+    &self.font_label
+  }
+}
+
+impl Clone for GlyphSlot {
+  fn clone(&self) -> Self {
+    Self {
+      u0: self.u0,
+      v0: self.v0,
+      u1: self.u1,
+      v1: self.v1,
+      advance: self.advance,
+      bearing_x: self.bearing_x,
+      bearing_y: self.bearing_y,
+      width: self.width,
+      height: self.height,
+    }
+  }
+}
+
+fn load_sf_pro_font() -> Result<(Vec<u8>, String), String> {
+  if let Ok(path) = std::env::var("BITCHORD_FONT_PATH") {
+    let p = PathBuf::from(&path);
+    if p.is_file() {
+      let bytes = std::fs::read(&p).map_err(|e| e.to_string())?;
+      return Ok((bytes, p.display().to_string()));
+    }
+  }
+  let dirs = font_dirs();
+  let prefer = [
+    "SF-Pro-Text-Regular.otf",
+    "SFProText-Regular.otf",
+    "SF-Pro-Display-Regular.otf",
+    "SFProDisplay-Regular.otf",
+  ];
+  for dir in &dirs {
+    for name in prefer {
+      let p = dir.join(name);
+      if p.is_file() {
+        let bytes = std::fs::read(&p).map_err(|e| e.to_string())?;
+        return Ok((bytes, p.display().to_string()));
+      }
+    }
+    if let Ok(read) = std::fs::read_dir(dir) {
+      for ent in read.flatten() {
+        let p = ent.path();
+        if !p.is_file() {
+          continue;
         }
-    }
-}
-
-fn char_index(ch: char) -> i32 {
-    match ch {
-        '0'..='9' => ch as i32 - '0' as i32,
-        ':' => 10,
-        ' ' => -1,
-        'A'..='Z' => ch as i32 - 'A' as i32 + 11,
-        'a'..='z' => ch as i32 - 'a' as i32 + 11,
-        ',' => 37,
-        '.' => 38,
-        '-' => 39,
-        _ => 40,
-    }
-}
-
-fn build_font_atlas() -> Vec<u8> {
-    let w = 1280usize;
-    let h = 128usize;
-    let mut buf = vec![0u8; w * h * 4];
-    for slot in 0..10 {
-        draw_digit(&mut buf, w, slot * 64, slot);
-    }
-    draw_colon(&mut buf, w, 10 * 64);
-    for (i, ch) in (b'A'..=b'Z').enumerate() {
-        draw_letter(&mut buf, w, (11 + i) * 64, ch);
-    }
-    buf
-}
-
-fn draw_letter(buf: &mut [u8], w: usize, ox: usize, _ch: u8) {
-    fill(buf, w, ox + 20, 28, 24, 72);
-}
-
-fn draw_digit(buf: &mut [u8], w: usize, ox: usize, d: usize) {
-    const PATTERNS: [[u8; 5]; 10] = [
-        [0b111, 0b101, 0b101, 0b101, 0b111],
-        [0b010, 0b110, 0b010, 0b010, 0b111],
-        [0b111, 0b001, 0b111, 0b100, 0b111],
-        [0b111, 0b001, 0b111, 0b001, 0b111],
-        [0b101, 0b101, 0b111, 0b001, 0b001],
-        [0b111, 0b100, 0b111, 0b001, 0b111],
-        [0b111, 0b100, 0b111, 0b101, 0b111],
-        [0b111, 0b001, 0b010, 0b010, 0b010],
-        [0b111, 0b101, 0b111, 0b101, 0b111],
-        [0b111, 0b101, 0b111, 0b001, 0b111],
-    ];
-    let pat = PATTERNS[d % 10];
-    for (row, bits) in pat.iter().enumerate() {
-        for col in 0..3 {
-            if (bits >> (2 - col)) & 1 == 1 {
-                fill(buf, w, ox + 16 + col * 12, 24 + row * 16, 10, 12);
-            }
+        let low = p.file_name().and_then(|s| s.to_str()).unwrap_or("").to_lowercase();
+        if low.contains("sf") && low.contains("pro") && (low.ends_with(".otf") || low.ends_with(".ttf"))
+        {
+          let bytes = std::fs::read(&p).map_err(|e| e.to_string())?;
+          return Ok((bytes, p.display().to_string()));
         }
+      }
     }
+  }
+  for fallback in [
+    "/usr/share/fonts/TTF/SF-Pro-Text-Regular.otf",
+    "/usr/share/fonts/opentype/sf-pro/SF-Pro-Text-Regular.otf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+  ] {
+    let p = Path::new(fallback);
+    if p.is_file() {
+      crate::log::warn(format!(
+        "SF Pro not found — using fallback {}",
+        p.display()
+      ));
+      let bytes = std::fs::read(p).map_err(|e| e.to_string())?;
+      return Ok((bytes, p.display().to_string()));
+    }
+  }
+  Err(
+    "no font: extract theme .deb (fonts/) or set BITCHORD_FONT_PATH to SF-Pro-Text-Regular.otf"
+      .into(),
+  )
 }
 
-fn draw_colon(buf: &mut [u8], w: usize, ox: usize) {
-    fill(buf, w, ox + 28, 40, 8, 8);
-    fill(buf, w, ox + 28, 72, 8, 8);
-}
-
-fn fill(buf: &mut [u8], w: usize, x: usize, y: usize, rw: usize, rh: usize) {
-    let stride = w * 4;
-    for yy in y..y + rh {
-        for xx in x..x + rw {
-            let i = yy * stride + xx * 4;
-            if i + 3 >= buf.len() {
-                continue;
-            }
-            buf[i] = 255;
-            buf[i + 1] = 255;
-            buf[i + 2] = 255;
-            buf[i + 3] = 255;
-        }
-    }
+fn font_dirs() -> Vec<PathBuf> {
+  let mut out = Vec::new();
+  if let Ok(d) = std::env::var("BITCHORD_FONT_DIR") {
+    out.push(PathBuf::from(d));
+  }
+  out.push(PathBuf::from("/usr/share/bitchord-shell/fonts"));
+  out.push(crate::design::assets_dir().join("theme/fonts"));
+  out.push(crate::design::assets_dir().join("fonts"));
+  out
 }
 
 fn upload_atlas(gl: &glow::Context, w: i32, h: i32, data: &[u8]) -> glow::Texture {
-    unsafe {
-        let tex = gl.create_texture().unwrap();
-        gl.bind_texture(glow::TEXTURE_2D, Some(tex));
-        gl.tex_parameter_i32(
-            glow::TEXTURE_2D,
-            glow::TEXTURE_MIN_FILTER,
-            glow::LINEAR as i32,
-        );
-        gl.tex_parameter_i32(
-            glow::TEXTURE_2D,
-            glow::TEXTURE_MAG_FILTER,
-            glow::LINEAR as i32,
-        );
-        gl.tex_image_2d(
-            glow::TEXTURE_2D,
-            0,
-            glow::RGBA as i32,
-            w,
-            h,
-            0,
-            glow::RGBA,
-            glow::UNSIGNED_BYTE,
-            glow::PixelUnpackData::Slice(Some(data)),
-        );
-        tex
-    }
+  unsafe {
+    let tex = gl.create_texture().unwrap();
+    gl.bind_texture(glow::TEXTURE_2D, Some(tex));
+    gl.tex_parameter_i32(
+      glow::TEXTURE_2D,
+      glow::TEXTURE_MIN_FILTER,
+      glow::LINEAR as i32,
+    );
+    gl.tex_parameter_i32(
+      glow::TEXTURE_2D,
+      glow::TEXTURE_MAG_FILTER,
+      glow::LINEAR as i32,
+    );
+    gl.tex_image_2d(
+      glow::TEXTURE_2D,
+      0,
+      glow::RGBA as i32,
+      w,
+      h,
+      0,
+      glow::RGBA,
+      glow::UNSIGNED_BYTE,
+      glow::PixelUnpackData::Slice(Some(data)),
+    );
+    tex
+  }
 }

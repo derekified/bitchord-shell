@@ -21,7 +21,13 @@ pub fn draw_nav_bar(r: &Renderer, time_text: &str, show_edit: bool) {
         ios27::glass_nav_alpha(),
         GlassAppearance::Clear,
     );
-    r.draw_text_centered(20.0 + size * 0.5, y + size * 0.5 - 10.0, "<", 22.0);
+    r.draw_icon(
+        &["chevron.left", "back"],
+        20.0 + (size - 22.0) * 0.5,
+        y + (size - 22.0) * 0.5,
+        22.0,
+        1.0,
+    );
 
     if show_edit {
         let pill_w = 88.0;
@@ -53,7 +59,15 @@ pub fn draw_white_card(r: &Renderer, x: f32, y: f32, w: f32, h: f32) {
 pub fn draw_list_row(r: &Renderer, x: f32, y: f32, w: f32, h: f32, label: &str, trailing: &str) {
     r.draw_solid_rounded(x, y, w, h, ios27::ROW_RADIUS, ios27::BG_CARD);
     r.draw_text_left(x + 20.0, y + h * 0.5 - 11.0, label, 20.0);
-    if !trailing.is_empty() {
+    if trailing == ">" {
+        r.draw_icon(
+            &["chevron.right", "disclosure"],
+            x + w - 40.0,
+            y + h * 0.5 - 10.0,
+            18.0,
+            0.35,
+        );
+    } else if !trailing.is_empty() {
         let tw = r.text_width(trailing, 17.0);
         r.draw_text_left(x + w - 20.0 - tw, y + h * 0.5 - 9.0, trailing, 17.0);
     }

@@ -1,3 +1,4 @@
+use crate::icons::IconLibrary;
 use crate::layout::{H, W};
 use crate::render::gl_util::{load_shader_pair, uniform_location};
 use crate::text::TextEngine;
@@ -22,8 +23,7 @@ pub struct Renderer {
     blur_tex: glow::Texture,
     quarter_fbo: glow::Framebuffer,
     blur_fbo: glow::Framebuffer,
-    glyph_tex: glow::Texture,
-    icon_tex: glow::Texture,
+    icons: RefCell<IconLibrary>,
     pub qw: i32,
     pub qh: i32,
     wall_w: i32,
@@ -124,15 +124,17 @@ impl Renderer {
         let blur_tex = empty_tex(&gl, qw, qh)?;
         let quarter_fbo = fbo_with_tex(&gl, quarter_tex)?;
         let blur_fbo = fbo_with_tex(&gl, blur_tex)?;
-        let mut glyph_bytes = bake_glyphs_atlas();
-        if let Ok(dir) = std::env::var("BITCHORD_STATUS_ICONS") {
-            load_deb_status_icons(&dir, &mut glyph_bytes);
-        }
-        let glyph_tex = upload_rgba(&gl, 640, 128, &glyph_bytes)?;
-        let icon_bytes = bake_icon_atlas();
-        let icon_tex = upload_rgba(&gl, 512, 512, &icon_bytes)?;
+        let icon_dir = crate::icons::icon_dir();
+        let icons = IconLibrary::load(gl.clone(), icon_dir.clone())?;
+        crate::log::info(format!(
+            "icons: {} ({} PNGs from {})",
+            icons.loaded_count(),
+            icons.loaded_count(),
+            icon_dir.display()
+        ));
+        apply_manifest_font_env(&icon_dir);
 
-        let text = RefCell::new(TextEngine::new(gl.clone()));
+        let text = RefCell::new(TextEngine::new(gl.clone())?);
 
         Ok(Self {
             gl,
@@ -152,8 +154,7 @@ impl Renderer {
             blur_tex,
             quarter_fbo,
             blur_fbo,
-            glyph_tex,
-            icon_tex,
+            icons: RefCell::new(icons),
             qw,
             qh,
             wall_w,
@@ -162,27 +163,67 @@ impl Renderer {
         })
     }
 
+    pub fn px_scale(&self) -> f32 {
+        (self.sx() + self.sy()) * 0.5
+    }
+
     pub fn draw_text_left(&self, x: f32, y: f32, text: &str, size: f32) {
-        let tex_prog = self.prog_tex;
-        self.text.borrow().draw(
-            |t, px, py, w, h, uv| {
-                self.draw_texture_region(t, px, py, w, h, uv, 1.0);
+        let scale = self.px_scale();
+        let mut te = self.text.borrow_mut();
+        te.draw(
+            |t, px, py, w, h, uv, a| {
+                self.draw_texture_region(t, px, py, w, h, uv, a);
             },
             x,
             y,
             text,
             size,
+            scale,
+            1.0,
         );
-        let _ = tex_prog;
     }
 
     pub fn draw_text_centered(&self, cx: f32, y: f32, text: &str, size: f32) {
-        let w = self.text.borrow().measure(text, size);
+        let scale = self.px_scale();
+        let w = self.text.borrow_mut().measure(text, size, scale);
         self.draw_text_left(cx - w * 0.5, y, text, size);
     }
 
     pub fn text_width(&self, text: &str, size: f32) -> f32 {
-        self.text.borrow().measure(text, size)
+        self.text
+            .borrow_mut()
+            .measure(text, size, self.px_scale())
+    }
+
+    pub fn draw_icon(&self, names: &[&str], x: f32, y: f32, size: f32, alpha: f32) {
+        let icons = self.icons.borrow();
+        let Some(name) = icons.resolve(names) else {
+            return;
+        };
+        let Some((tex, (iw, ih))) = icons.texture(&name) else {
+            return;
+        };
+        let aspect = iw as f32 / ih.max(1) as f32;
+        let (w, h) = if aspect >= 1.0 {
+            (size, size / aspect)
+        } else {
+            (size * aspect, size)
+        };
+        self.draw_texture_region(tex, x, y, w, h, [0.0, 0.0, 1.0, 1.0], alpha);
+    }
+
+    pub fn draw_glyph(&self, index: usize, x: f32, y: f32, size: f32, alpha: f32) {
+        let names: &[&str] = match index {
+            0 => &["wifi"],
+            1 => &["cellular"],
+            2 => &["battery"],
+            3 => &["lock"],
+            4 => &["bluetooth"],
+            _ => &[],
+        };
+        if !names.is_empty() {
+            self.draw_icon(names, x, y, size, alpha);
+        }
     }
 
     pub fn draw_solid_rounded(&self, x: f32, y: f32, w: f32, h: f32, corner: f32, color: [f32; 4]) {
@@ -327,6 +368,7 @@ impl Renderer {
             gl.use_program(Some(self.prog_wall));
             self.bind_screen_panel(self.prog_wall, [0.0, 0.0, W, H]);
             set_uniform_f4(gl, self.prog_wall, "u_uvrect", [0.0, 0.0, 1.0, 1.0]);
+            set_uniform_f1(gl, self.prog_wall, "u_alpha", 1.0);
             gl.active_texture(glow::TEXTURE0);
             gl.bind_texture(glow::TEXTURE_2D, Some(self.wall_tex));
             self.draw_fullscreen();
@@ -388,28 +430,6 @@ impl Renderer {
         }
     }
 
-    pub fn draw_glyph(&self, glyph_index: usize, x: f32, y: f32, size: f32, alpha: f32) {
-        let atlas_w = 640.0_f32;
-        let u0 = (glyph_index as f32 * 128.0) / atlas_w;
-        let u1 = u0 + 128.0 / atlas_w;
-        self.draw_texture_region(self.glyph_tex, x, y, size, size, [u0, 0.0, u1, 1.0], alpha);
-    }
-
-    pub fn draw_icon(&self, index: usize, x: f32, y: f32, size: f32, scale: f32) {
-        let cols = 4;
-        let row = index / cols;
-        let col = index % cols;
-        let cell = 128.0;
-        let u0 = (col as f32 * cell) / 512.0;
-        let v0 = (row as f32 * cell) / 512.0;
-        let u1 = u0 + cell / 512.0;
-        let v1 = v0 + cell / 512.0;
-        let s = size * scale;
-        let ox = x + (size - s) * 0.5;
-        let oy = y + (size - s) * 0.5;
-        self.draw_texture_region(self.icon_tex, ox, oy, s, s, [u0, v0, u1, v1], 1.0);
-    }
-
     fn draw_texture_region(
         &self,
         tex: glow::Texture,
@@ -425,6 +445,7 @@ impl Renderer {
             gl.use_program(Some(self.prog_tex));
             self.bind_screen_panel(self.prog_tex, [x, y, w, h]);
             set_uniform_f4(gl, self.prog_tex, "u_uvrect", uv);
+            set_uniform_f1(gl, self.prog_tex, "u_alpha", alpha);
             gl.active_texture(glow::TEXTURE0);
             gl.bind_texture(glow::TEXTURE_2D, Some(tex));
             if let Some(loc) = uniform_location(gl, self.prog_tex, "u_tex") {
@@ -515,6 +536,32 @@ fn set_uniform_f3(gl: &glow::Context, prog: glow::Program, name: &str, v: [f32; 
 fn set_uniform_f4(gl: &glow::Context, prog: glow::Program, name: &str, v: [f32; 4]) {
     if let Some(loc) = uniform_location(gl, prog, name) {
         unsafe { gl.uniform_4_f32(Some(&loc), v[0], v[1], v[2], v[3]) };
+    }
+}
+
+fn apply_manifest_font_env(icon_dir: &Path) {
+    if std::env::var("BITCHORD_FONT_PATH")
+        .map(|v| !v.is_empty())
+        .unwrap_or(false)
+    {
+        return;
+    }
+    let manifest_path = icon_dir.join("manifest.json");
+    let Ok(raw) = std::fs::read_to_string(manifest_path) else {
+        return;
+    };
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return;
+    };
+    if let Some(rel) = v
+        .pointer("/fonts/sf_pro_text_regular")
+        .and_then(|x| x.as_str())
+    {
+        let p = icon_dir.join(rel);
+        if p.is_file() {
+            unsafe { std::env::set_var("BITCHORD_FONT_PATH", &p) };
+            crate::log::info(format!("font from manifest: {}", p.display()));
+        }
     }
 }
 

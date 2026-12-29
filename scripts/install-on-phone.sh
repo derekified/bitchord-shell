@@ -162,6 +162,15 @@ echo "==> Data dirs"
 id -u bitchord &>/dev/null || useradd -r -m -d /var/lib/bitchord bitchord
 mkdir -p /var/lib/bitchord/Music/{Inbox,Library}
 install -dm755 /usr/share/bitchord-shell/status-icons
+install -dm755 /usr/share/bitchord-shell/icons /usr/share/bitchord-shell/fonts
+THEME_DEB="${BITCHORD_THEME_DEB:-}"
+if [[ -n "$THEME_DEB" && -f "$THEME_DEB" ]]; then
+  echo "==> Extract iOS theme .deb (icons + SF Pro)"
+  /usr/local/bin/bitchord-extract-deb-assets.sh "$THEME_DEB" /usr/share/bitchord-shell/icons || true
+  if [[ -d /usr/share/bitchord-shell/icons/fonts ]]; then
+    cp -a /usr/share/bitchord-shell/icons/fonts/. /usr/share/bitchord-shell/fonts/
+  fi
+fi
 if [[ -d "$REPO_ROOT/shaders" ]]; then
   rm -rf /usr/share/bitchord-shell/shaders
   cp -a "$REPO_ROOT/shaders" /usr/share/bitchord-shell/shaders

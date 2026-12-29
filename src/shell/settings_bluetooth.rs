@@ -19,15 +19,13 @@ pub fn draw_bluetooth_settings(r: &Renderer, time_text: &str, state: &BluetoothS
 
     let icon = 72.0;
     let icon_y = card_y + 44.0;
-    r.draw_solid_rounded(
+    r.draw_icon(
+        &["bluetooth.settings", "bluetooth"],
         card_x + card_w * 0.5 - icon * 0.5,
         icon_y,
         icon,
-        icon,
-        18.0,
-        ios27::ACCENT_BLUE,
+        1.0,
     );
-    r.draw_glyph(4, card_x + card_w * 0.5 - 22.0, icon_y + 18.0, 44.0, 1.0);
 
     r.draw_text_centered(W * 0.5, icon_y + icon + 28.0, "Bluetooth", 34.0);
     let desc = "Connect to accessories you can use for activities such as streaming music, making phone calls and gaming.";

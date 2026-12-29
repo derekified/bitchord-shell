@@ -19,15 +19,13 @@ pub fn draw_wifi_settings(r: &Renderer, time_text: &str, state: &WifiState) {
 
     let icon = 72.0;
     let icon_y = card_y + 44.0;
-    r.draw_solid_rounded(
+    r.draw_icon(
+        &["wifi.settings", "wifi"],
         card_x + card_w * 0.5 - icon * 0.5,
         icon_y,
         icon,
-        icon,
-        18.0,
-        ios27::ACCENT_BLUE,
+        1.0,
     );
-    r.draw_glyph(0, card_x + card_w * 0.5 - 22.0, icon_y + 20.0, 44.0, 1.0);
 
     r.draw_text_centered(W * 0.5, icon_y + icon + 28.0, "Wi-Fi", 34.0);
     let desc = "Connect to Wi-Fi, view available networks, and manage settings for joining networks and nearby hotspots.";
@@ -48,12 +46,18 @@ pub fn draw_wifi_settings(r: &Renderer, time_text: &str, state: &WifiState) {
         let row_y = card_y + card_h - 56.0;
         draw_separator_inset(r, card_x, row_y - 8.0, card_w);
         r.draw_text_left(card_x + 48.0, row_y + 6.0, &conn.ssid, 19.0);
-        r.draw_text_left(card_x + 28.0, row_y + 8.0, "✓", 16.0);
+        r.draw_icon(
+            &["checkmark"],
+            card_x + 20.0,
+            row_y + 12.0,
+            20.0,
+            0.9,
+        );
         if conn.secured {
-            r.draw_glyph(3, card_x + card_w - 88.0, row_y + 4.0, 22.0, 0.85);
+            r.draw_icon(&["lock"], card_x + card_w - 88.0, row_y + 8.0, 22.0, 0.85);
         }
-        r.draw_glyph(0, card_x + card_w - 56.0, row_y + 4.0, 22.0, 0.85);
-        r.draw_text_left(card_x + card_w - 28.0, row_y + 6.0, "i", 16.0);
+        r.draw_icon(&["wifi"], card_x + card_w - 56.0, row_y + 8.0, 22.0, 0.85);
+        r.draw_icon(&["info"], card_x + card_w - 32.0, row_y + 10.0, 18.0, 0.7);
     }
 
     let net_y = card_y + card_h + 28.0;

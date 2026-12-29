@@ -23,7 +23,9 @@ source "${SCRIPT_DIR}/bitchord-pick-sdl-driver.sh" 2>/dev/null || \
   source /usr/local/bin/bitchord-pick-sdl-driver.sh 2>/dev/null || \
   export SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-wayland}"
 export SDL_VIDEO_FULLSCREEN="${SDL_VIDEO_FULLSCREEN:-1}"
-export BITCHORD_STATUS_ICONS="${BITCHORD_STATUS_ICONS:-/usr/share/bitchord-shell/status-icons}"
+export BITCHORD_ICON_DIR="${BITCHORD_ICON_DIR:-/usr/share/bitchord-shell/icons}"
+export BITCHORD_STATUS_ICONS="${BITCHORD_STATUS_ICONS:-/usr/share/bitchord-shell/icons/status-icons}"
+export BITCHORD_FONT_DIR="${BITCHORD_FONT_DIR:-/usr/share/bitchord-shell/fonts}"
 if [[ -z "${BITCHORD_SHADER_DIR:-}" ]]; then
   if [[ -d /usr/share/bitchord-shell/shaders ]]; then
     BITCHORD_SHADER_DIR=/usr/share/bitchord-shell/shaders
