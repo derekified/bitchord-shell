@@ -166,6 +166,10 @@ if [[ -d "$REPO_ROOT/shaders" ]]; then
   rm -rf /usr/share/bitchord-shell/shaders
   cp -a "$REPO_ROOT/shaders" /usr/share/bitchord-shell/shaders
 fi
+if [[ -d "$REPO_ROOT/assets" ]]; then
+  rm -rf /usr/share/bitchord-shell/assets
+  cp -a "$REPO_ROOT/assets" /usr/share/bitchord-shell/assets
+fi
 chown -R bitchord:bitchord /var/lib/bitchord
 if [[ -n "$SESSION_USER" ]]; then
   usermod -aG bitchord "$SESSION_USER" 2>/dev/null || true

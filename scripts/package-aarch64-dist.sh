@@ -8,8 +8,8 @@ BIN="${1:-target/aarch64-unknown-linux-gnu/release/bitchord-shell}"
 mkdir -p dist
 strip "$BIN" 2>/dev/null || true
 install -Dm755 "$BIN" dist/bitchord-shell
-rm -rf dist/scripts dist/system dist/shaders
-cp -a scripts system shaders dist/
-tar -czf dist/bitchord-shell-aarch64.tar.gz -C dist bitchord-shell scripts system shaders
+rm -rf dist/scripts dist/system dist/shaders dist/assets
+cp -a scripts system shaders assets dist/
+tar -czf dist/bitchord-shell-aarch64.tar.gz -C dist bitchord-shell scripts system shaders assets
 ls -la dist/bitchord-shell-aarch64.tar.gz
 tar -tzf dist/bitchord-shell-aarch64.tar.gz | head -20

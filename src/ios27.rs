@@ -1,4 +1,4 @@
-//! Semantic colors from `ios27-design-system` (`assets/ios27-colors.json`).
+//! Semantic colors aligned with `assets/colors.json` (iOS 27 UI kit extract).
 
 pub const BG_GROUPED: [f32; 4] = rgb(0xF2, 0xF2, 0xF7);
 pub const BG_CARD: [f32; 4] = rgb(0xFF, 0xFF, 0xFF);
@@ -11,8 +11,12 @@ pub const TOGGLE_GREEN: [f32; 4] = rgb(0x34, 0xC7, 0x59);
 pub const TOGGLE_TRACK_OFF: [f32; 4] = rgb(0xE9, 0xE9, 0xEB);
 pub const LINK_BLUE: [f32; 4] = rgb(0x00, 0x7A, 0xFF);
 
-pub const GLASS_NAV_ALPHA: f32 = 0.55;
-pub const CARD_RADIUS: f32 = 32.0;
+pub fn glass_nav_alpha() -> f32 {
+    crate::design::liquid_glass_regular_bg_alpha()
+}
+pub fn card_radius() -> f32 {
+    crate::design::liquid_glass_regular_corner_radius()
+}
 pub const ROW_RADIUS: f32 = 16.0;
 pub const NAV_BACK_SIZE: f32 = 44.0;
 

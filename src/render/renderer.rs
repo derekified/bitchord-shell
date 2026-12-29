@@ -305,11 +305,15 @@ impl Renderer {
         Ok(())
     }
 
-    pub fn begin_frame(&self) {
+    pub fn begin_frame(&self, player_overlay: bool) {
         unsafe {
             self.gl.bind_framebuffer(glow::FRAMEBUFFER, None);
             self.gl.viewport(0, 0, self.fb_w, self.fb_h);
-            self.gl.clear_color(0.02, 0.02, 0.05, 1.0);
+            if player_overlay {
+                self.gl.clear_color(0.0, 0.0, 0.0, 0.0);
+            } else {
+                self.gl.clear_color(0.02, 0.02, 0.05, 1.0);
+            }
             self.gl.clear(glow::COLOR_BUFFER_BIT);
             self.gl.enable(glow::BLEND);
             self.gl
@@ -481,11 +485,12 @@ pub enum GlassAppearance {
 
 impl GlassAppearance {
     pub fn params(self) -> (f32, f32, f32, [f32; 3], f32) {
+        let sat = crate::design::web_backdrop_saturate();
         match self {
-            GlassAppearance::Default => (0.12, 0.022, 1.05, [0.0, 0.0, 0.0], 1.0),
-            GlassAppearance::Dark => (0.18, 0.018, 0.95, [0.05, 0.06, 0.12], 0.85),
-            GlassAppearance::Clear => (0.08, 0.035, 1.12, [0.2, 0.35, 0.55], 1.1),
-            GlassAppearance::Tinted => (0.14, 0.025, 1.0, [0.35, 0.15, 0.55], 0.95),
+            GlassAppearance::Default => (0.12, 0.022, 1.05, [0.0, 0.0, 0.0], sat),
+            GlassAppearance::Dark => (0.18, 0.018, 0.95, [0.05, 0.06, 0.12], sat * 0.85),
+            GlassAppearance::Clear => (0.08, 0.035, 1.12, [0.2, 0.35, 0.55], sat * 1.1),
+            GlassAppearance::Tinted => (0.14, 0.025, 1.0, [0.35, 0.15, 0.55], sat * 0.95),
         }
     }
 }
@@ -775,7 +780,7 @@ fn load_deb_status_icons(dir: &str, atlas: &mut [u8]) {
     for (name, slot) in map {
         let path = std::path::Path::new(dir).join(format!("{name}.png"));
         if let Ok(img) = image::open(&path) {
-            blit_glyph(atlas, 320, 64, slot, &img.to_rgba8());
+            blit_glyph(atlas, 640, 128, slot, &img.to_rgba8());
         }
     }
 }
@@ -787,9 +792,10 @@ fn blit_glyph(
     slot: usize,
     src: &image::RgbaImage,
 ) {
-    let ox = slot * 64;
-    for y in 0..64.min(src.height() as usize) {
-        for x in 0..64.min(src.width() as usize) {
+    let cell = 128usize;
+    let ox = slot * cell;
+    for y in 0..cell.min(src.height() as usize) {
+        for x in 0..cell.min(src.width() as usize) {
             let p = src.get_pixel(x as u32, y as u32);
             if p[3] == 0 {
                 continue;

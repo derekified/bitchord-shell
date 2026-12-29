@@ -147,7 +147,7 @@ impl App {
     }
 
     pub fn render(&mut self, r: &Renderer) {
-        r.begin_frame();
+        r.begin_frame(self.mode == ShellMode::Player);
         r.update_blur_chain();
         let time = Local::now().format("%H:%M").to_string();
 

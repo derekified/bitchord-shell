@@ -35,10 +35,11 @@ if [[ -z "${BITCHORD_SHADER_DIR:-}" ]]; then
   export BITCHORD_SHADER_DIR
 fi
 export BITCHORD_SHELL_FULLSCREEN="${BITCHORD_SHELL_FULLSCREEN:-1}"
-if systemctl is-active --quiet bitchord-player.service 2>/dev/null; then
-  export BITCHORD_SHELL_PASSTHROUGH="${BITCHORD_SHELL_PASSTHROUGH:-1}"
-else
-  export BITCHORD_SHELL_PASSTHROUGH="${BITCHORD_SHELL_PASSTHROUGH:-0}"
+# Shell is a transparent overlay; native BitChord must be the fullscreen surface below.
+export BITCHORD_SHELL_PASSTHROUGH="${BITCHORD_SHELL_PASSTHROUGH:-1}"
+export BITCHORD_ASSETS_DIR="${BITCHORD_ASSETS_DIR:-/usr/share/bitchord-shell/assets}"
+if ! systemctl is-active --quiet bitchord-player.service 2>/dev/null; then
+  echo "bitchord-shell-launch: bitchord-player not active — start it or see docs/BITCHORD-NATIVE.md" >&2
 fi
 
 wait_for_wayland() {

@@ -18,7 +18,7 @@ pub fn draw_nav_bar(r: &Renderer, time_text: &str, show_edit: bool) {
         size,
         size,
         size * 0.5,
-        ios27::GLASS_NAV_ALPHA,
+        ios27::glass_nav_alpha(),
         GlassAppearance::Clear,
     );
     r.draw_text_centered(20.0 + size * 0.5, y + size * 0.5 - 10.0, "<", 22.0);
@@ -33,7 +33,7 @@ pub fn draw_nav_bar(r: &Renderer, time_text: &str, show_edit: bool) {
             pill_w,
             pill_h,
             pill_h * 0.5,
-            ios27::GLASS_NAV_ALPHA,
+            ios27::glass_nav_alpha(),
             GlassAppearance::Clear,
         );
         r.draw_text_centered(x + pill_w * 0.5, y + 12.0, "Edit", 17.0);
@@ -47,7 +47,7 @@ pub fn nav_back_hit(x: f32, y: f32) -> bool {
 }
 
 pub fn draw_white_card(r: &Renderer, x: f32, y: f32, w: f32, h: f32) {
-    r.draw_solid_rounded(x, y, w, h, ios27::CARD_RADIUS, ios27::BG_CARD);
+    r.draw_solid_rounded(x, y, w, h, ios27::card_radius(), ios27::BG_CARD);
 }
 
 pub fn draw_list_row(r: &Renderer, x: f32, y: f32, w: f32, h: f32, label: &str, trailing: &str) {

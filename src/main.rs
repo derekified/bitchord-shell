@@ -1,4 +1,5 @@
 mod app;
+mod design;
 mod gesture;
 mod ios27;
 mod layout;
@@ -53,6 +54,8 @@ fn run() -> Result<(), String> {
     let gl_attr = video.gl_attr();
     gl_attr.set_context_profile(GLProfile::GLES);
     gl_attr.set_context_version(3, 0);
+    gl_attr.set_alpha_size(8);
+    let _ = sdl2::hint::set("SDL_VIDEO_TRANSPARENT_WINDOW", "1");
 
     let mut base = video.window("BitChord Shell", (W * scale) as u32, (H * scale) as u32);
     let mut window = if want_fullscreen_window() {
