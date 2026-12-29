@@ -13,4 +13,3 @@ cp -a scripts system assets config Cargo.toml dist/
 rm -rf dist/assets/fonts dist/assets/theme
 tar -czf dist/bitchord-shell-aarch64.tar.gz -C dist bitchord-shell scripts system assets config Cargo.toml
 ls -la dist/bitchord-shell-aarch64.tar.gz
-tar -tzf dist/bitchord-shell-aarch64.tar.gz | head -20
