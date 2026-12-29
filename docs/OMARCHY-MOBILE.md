@@ -122,11 +122,18 @@ BITCHORD_BUILD_ON_DEVICE=1 ./scripts/ensure-bitchord-shell-binary.sh
 sudo BITCHORD_SHELL_BIN="$HOME/bitchord-shell/bitchord-shell" ./scripts/install-on-phone.sh
 ```
 
-### Blank screen after switching
+### Blank or “empty” screen after switching
 
-Older builds drew **nothing** in player mode (transparent overlay for a BitChord player underneath). Without the player you only saw a thin status bar.
+The shell is **not** a second home screen. In player mode it is a **transparent overlay**; **native `bitchord`** must be running fullscreen underneath (`bitchord-player.service`). If the player is stopped you will only see the status strip over whatever the compositor shows.
 
-Current builds use **standalone home** (wallpaper + card) unless `bitchord-player.service` is active (`BITCHORD_SHELL_PASSTHROUGH=1`). Rebuild/install the latest `bitchord-shell` binary, then restart.
+Install the native player per [BITCHORD-NATIVE.md](./BITCHORD-NATIVE.md), then:
+
+```bash
+sudo systemctl start bitchord-player bitchord-shell
+journalctl -u bitchord-player -u bitchord-shell -f
+```
+
+Status-bar icons come from a theme `.deb` via `bitchord-extract-deb-icons.sh` → `/usr/share/bitchord-shell/status-icons` (see ARCHITECTURE.md).
 
 Optional Hyprland fullscreen pin: copy [config/hypr/bitchord-shell.conf](../config/hypr/bitchord-shell.conf) into `~/.config/hypr/conf.d/`.
 
