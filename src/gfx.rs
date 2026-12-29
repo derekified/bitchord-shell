@@ -38,12 +38,37 @@ pub struct AtlasSlot {
     pub y: u32,
 }
 
+#[derive(Clone, Copy)]
 pub struct Glass {
+    pub frost: f32,
+    pub lift: f32,
+    pub gain: f32,
+    pub curve: f32,
+    pub saturation: f32,
+    pub bezel: f32,
+    pub pull: f32,
+    pub dim: f32,
+    pub split: f32,
+    pub shine: f32,
+    pub sheen: f32,
+    pub hairline: f32,
+    pub hairline_cap: f32,
+    pub shadow: (f32, f32, f32),
     pub tint: Color,
-    pub rim: Color,
-    pub saturate: f32,
-    pub blur: f32,
+    pub bottom_radius: Option<f32>,
+    pub press: Option<(f32, f32, f32)>,
 }
+
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Levels {
+    pub luma: f32,
+    pub contrast: f32,
+    pub bright: f32,
+    pub detail: f32,
+}
+
+const PROBE_W: i32 = 48;
+const PROBE_H: i32 = 96;
 
 pub struct Gfx {
     gl: glow::Context,
@@ -61,15 +86,23 @@ pub struct Gfx {
     next_tex: u32,
     bound_image: Option<TexId>,
     frame: Option<Target>,
-    blur_a: Option<Target>,
-    blur_b: Option<Target>,
+    backdrop: Option<Target>,
+    pyramid: Vec<Target>,
+    blur_a: Vec<Target>,
+    blur_b: Vec<Target>,
+    probe: Option<Target>,
+    probe_data: Option<Vec<u8>>,
     backdrop_ready: bool,
+    blurred: Option<(usize, f32)>,
+    dirty: Option<[f32; 4]>,
+    uniforms: HashMap<(u8, &'static str), Option<glow::UniformLocation>>,
     pub fb_w: u32,
     pub fb_h: u32,
     pub scale: f32,
     pub width: f32,
     pub height: f32,
     clip: Vec<Rect>,
+    pub offset_x: f32,
     pub offset_y: f32,
     pub opacity: f32,
 }
@@ -189,6 +222,7 @@ impl Gfx {
             gl.uniform_1_i32(gl.get_uniform_location(blur, "u_tex").as_ref(), 0);
             gl.use_program(Some(glass));
             gl.uniform_1_i32(gl.get_uniform_location(glass, "u_blur").as_ref(), 0);
+            gl.uniform_1_i32(gl.get_uniform_location(glass, "u_sharp").as_ref(), 1);
             gl.blend_func_separate(
                 glow::SRC_ALPHA,
                 glow::ONE_MINUS_SRC_ALPHA,
@@ -211,15 +245,23 @@ impl Gfx {
                 next_tex: 0,
                 bound_image: None,
                 frame: None,
-                blur_a: None,
-                blur_b: None,
+                backdrop: None,
+                pyramid: Vec::new(),
+                blur_a: Vec::new(),
+                blur_b: Vec::new(),
+                probe: None,
+                probe_data: None,
                 backdrop_ready: false,
+                blurred: None,
+                dirty: None,
+                uniforms: HashMap::new(),
                 fb_w: 1,
                 fb_h: 1,
                 scale: 1.0,
                 width: 390.0,
                 height: 844.0,
                 clip: Vec::new(),
+                offset_x: 0.0,
                 offset_y: 0.0,
                 opacity: 1.0,
             })
@@ -238,17 +280,30 @@ impl Gfx {
         self.width = w as f32 / self.scale;
         self.height = h as f32 / self.scale;
         unsafe {
-            for t in [self.frame.take(), self.blur_a.take(), self.blur_b.take()]
+            let old = [self.frame.take(), self.backdrop.take(), self.probe.take()]
                 .into_iter()
                 .flatten()
-            {
+                .chain(self.pyramid.drain(..))
+                .chain(self.blur_a.drain(..))
+                .chain(self.blur_b.drain(..));
+            for t in old {
                 self.gl.delete_framebuffer(t.fbo);
                 self.gl.delete_texture(t.tex);
             }
             let (w, h) = (w as i32, h as i32);
             self.frame = Some(target(&self.gl, w, h));
-            self.blur_a = Some(target(&self.gl, (w / 4).max(1), (h / 4).max(1)));
-            self.blur_b = Some(target(&self.gl, (w / 4).max(1), (h / 4).max(1)));
+            self.backdrop = Some(target(&self.gl, w, h));
+            self.probe = Some(target(&self.gl, PROBE_W, PROBE_H));
+            let (mut lw, mut lh) = (w, h);
+            for _ in 0..5 {
+                lw = ((lw + 1) / 2).max(1);
+                lh = ((lh + 1) / 2).max(1);
+                self.pyramid.push(target(&self.gl, lw, lh));
+                self.blur_a.push(target(&self.gl, lw, lh));
+                self.blur_b.push(target(&self.gl, lw, lh));
+            }
+            self.backdrop_ready = false;
+            self.blurred = None;
         }
         self.reset_atlas();
     }
@@ -335,9 +390,11 @@ impl Gfx {
 
     pub fn begin(&mut self, clear: Color) {
         self.clip.clear();
+        self.offset_x = 0.0;
         self.offset_y = 0.0;
         self.opacity = 1.0;
         self.backdrop_ready = false;
+        self.dirty = None;
         self.bind_frame();
         unsafe {
             self.gl.disable(glow::SCISSOR_TEST);
@@ -439,7 +496,7 @@ impl Gfx {
 
     pub fn push_clip(&mut self, r: Rect) {
         self.flush();
-        let mut r = r.offset(0.0, self.offset_y);
+        let mut r = r.offset(self.offset_x, self.offset_y);
         if let Some(prev) = self.clip.last() {
             r = r.intersect(*prev);
         }
@@ -486,6 +543,10 @@ impl Gfx {
         let (hw, hh) = (w * 0.5, h * 0.5);
         let (cx, cy) = (x + hw, y + hh);
         let o = self.opacity;
+        if o <= 0.0 || (top.a <= 0.0 && bottom.a <= 0.0) {
+            return;
+        }
+        self.mark_dirty(x - pad, y - pad, x + w + pad, y + h + pad);
         let c0 = [top.r, top.g, top.b, top.a * o];
         let c1 = [bottom.r, bottom.g, bottom.b, bottom.a * o];
         let du = (uv[2] - uv[0]) / w.max(1e-3) * pad;
@@ -507,7 +568,12 @@ impl Gfx {
 
     fn px(&self, r: Rect) -> (f32, f32, f32, f32) {
         let s = self.scale;
-        (r.x * s, (r.y + self.offset_y) * s, r.w * s, r.h * s)
+        (
+            (r.x + self.offset_x) * s,
+            (r.y + self.offset_y) * s,
+            r.w * s,
+            r.h * s,
+        )
     }
 
     pub fn rect(&mut self, r: Rect, radius: f32, c: Color) {
@@ -521,6 +587,40 @@ impl Gfx {
         let (x, y, w, h) = self.px(r);
         let rad = (radius * self.scale).min(w * 0.5).min(h * 0.5);
         self.quad(x, y, w, h, 1.0, [0.0; 4], top, bottom, [rad, 0.0, 0.0, 0.0]);
+    }
+
+    pub fn squircle(&mut self, r: Rect, extent: f32, top: Color, bottom: Color) {
+        let (x, y, w, h) = self.px(r);
+        let rad = (extent * self.scale).min(w * 0.5).min(h * 0.5);
+        self.quad(
+            x,
+            y,
+            w,
+            h,
+            1.0,
+            [0.0; 4],
+            top,
+            bottom,
+            [rad, 0.0, 0.0, -1.0],
+        );
+    }
+
+    pub fn spoke(&mut self, cx: f32, cy: f32, len: f32, width: f32, angle: f32, c: Color) {
+        let s = self.scale;
+        let half = len * 0.5 * s;
+        let x = (cx + self.offset_x) * s - half;
+        let y = (cy + self.offset_y) * s - half;
+        self.quad(
+            x,
+            y,
+            half * 2.0,
+            half * 2.0,
+            1.0,
+            [0.0; 4],
+            c,
+            c,
+            [width * 0.5 * s, 5.0, angle, 0.0],
+        );
     }
 
     pub fn stroke(&mut self, r: Rect, radius: f32, width: f32, c: Color) {
@@ -542,8 +642,18 @@ impl Gfx {
     pub fn shadow(&mut self, r: Rect, radius: f32, blur: f32, dy: f32, c: Color) {
         let (x, y, w, h) = self.px(r.offset(0.0, dy));
         let rad = (radius * self.scale).min(w * 0.5).min(h * 0.5);
-        let b = blur * self.scale * 0.5;
-        self.quad(x, y, w, h, b + 1.0, [0.0; 4], c, c, [rad, 3.0, b, 0.0]);
+        let b = (blur * self.scale * 0.5).max(0.5);
+        self.quad(
+            x,
+            y,
+            w,
+            h,
+            b * 3.0 + 1.0,
+            [0.0; 4],
+            c,
+            c,
+            [rad, 3.0, b, 0.0],
+        );
     }
 
     pub fn circle(&mut self, cx: f32, cy: f32, d: f32, c: Color) {
@@ -554,7 +664,17 @@ impl Gfx {
         let s = self.scale;
         let t = (s / 3.0).max(1.0).round();
         let py = ((y + self.offset_y) * s).round();
-        self.quad(x * s, py, w * s, t, 0.0, [0.0; 4], c, c, [0.0; 4]);
+        self.quad(
+            (x + self.offset_x) * s,
+            py,
+            w * s,
+            t,
+            0.0,
+            [0.0; 4],
+            c,
+            c,
+            [0.0; 4],
+        );
     }
 
     pub fn glyph(&mut self, slot: AtlasSlot, gw: u32, gh: u32, px: f32, py: f32, c: Color) {
@@ -624,20 +744,81 @@ impl Gfx {
         self.quad(x, y, w, h, 0.0, uv, c, c, [0.0, 4.0, 0.0, 0.0]);
     }
 
-    pub fn capture_backdrop(&mut self, blur: f32) {
+    fn mark_dirty(&mut self, x0: f32, y0: f32, x1: f32, y1: f32) {
+        let (mut x0, mut y0, mut x1, mut y1) = (x0, y0, x1, y1);
+        if let Some(c) = self.clip.last() {
+            let s = self.scale;
+            x0 = x0.max(c.x * s);
+            y0 = y0.max(c.y * s);
+            x1 = x1.min(c.right() * s);
+            y1 = y1.min(c.bottom() * s);
+            if x1 <= x0 || y1 <= y0 {
+                return;
+            }
+        }
+        self.dirty = Some(match self.dirty {
+            Some([a, b, c, d]) => [a.min(x0), b.min(y0), c.max(x1), d.max(y1)],
+            None => [x0, y0, x1, y1],
+        });
+    }
+
+    fn loc(&mut self, which: u8, name: &'static str) -> Option<glow::UniformLocation> {
+        let prog = if which == 0 { self.blur } else { self.glass };
+        let gl = &self.gl;
+        *self
+            .uniforms
+            .entry((which, name))
+            .or_insert_with(|| unsafe { gl.get_uniform_location(prog, name) })
+    }
+
+    fn pass(
+        &mut self,
+        src: glow::Texture,
+        dst: (glow::Framebuffer, i32, i32),
+        texel: (f32, f32),
+        sigma: f32,
+    ) {
+        let t = self.loc(0, "u_texel");
+        let sg = self.loc(0, "u_sigma");
+        let gm = self.loc(0, "u_gamma");
+        unsafe {
+            let gl = &self.gl;
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(dst.0));
+            gl.viewport(0, 0, dst.1, dst.2);
+            gl.bind_texture(glow::TEXTURE_2D, Some(src));
+            gl.uniform_2_f32(t.as_ref(), texel.0, texel.1);
+            gl.uniform_1_f32(sg.as_ref(), sigma);
+            gl.uniform_1_f32(gm.as_ref(), 1.0);
+            gl.draw_arrays(glow::TRIANGLES, 0, 3);
+        }
+    }
+
+    fn begin_passes(&mut self) {
         self.flush();
-        let f = self.frame.as_ref().unwrap();
-        let a = self.blur_a.as_ref().unwrap();
-        let b = self.blur_b.as_ref().unwrap();
-        let sigma = (blur * self.scale / 4.0).max(0.5);
-        let passes = 2;
-        let step = sigma / (1.7 * (passes as f32).sqrt());
         unsafe {
             let gl = &self.gl;
             gl.disable(glow::SCISSOR_TEST);
             gl.disable(glow::BLEND);
+            gl.use_program(Some(self.blur));
+            gl.bind_vertex_array(Some(self.empty_vao));
+            gl.active_texture(glow::TEXTURE0);
+        }
+    }
+
+    fn end_passes(&self) {
+        self.bind_frame();
+        self.apply_clip();
+    }
+
+    fn capture(&mut self) {
+        self.begin_passes();
+        let f = self.frame.as_ref().unwrap();
+        let b = self.backdrop.as_ref().unwrap();
+        let (mut src, mut sw, mut sh) = (b.tex, b.w, b.h);
+        unsafe {
+            let gl = &self.gl;
             gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(f.fbo));
-            gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(a.fbo));
+            gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(b.fbo));
             gl.blit_framebuffer(
                 0,
                 0,
@@ -645,68 +826,223 @@ impl Gfx {
                 f.h,
                 0,
                 0,
-                a.w,
-                a.h,
+                f.w,
+                f.h,
                 glow::COLOR_BUFFER_BIT,
-                glow::LINEAR,
+                glow::NEAREST,
             );
-            gl.use_program(Some(self.blur));
-            gl.bind_vertex_array(Some(self.empty_vao));
-            gl.viewport(0, 0, a.w, a.h);
-            gl.active_texture(glow::TEXTURE0);
-            let loc = gl.get_uniform_location(self.blur, "u_step");
-            for _ in 0..passes {
-                gl.bind_framebuffer(glow::FRAMEBUFFER, Some(b.fbo));
-                gl.bind_texture(glow::TEXTURE_2D, Some(a.tex));
-                gl.uniform_2_f32(loc.as_ref(), step / a.w as f32, 0.0);
-                gl.draw_arrays(glow::TRIANGLES, 0, 3);
-                gl.bind_framebuffer(glow::FRAMEBUFFER, Some(a.fbo));
-                gl.bind_texture(glow::TEXTURE_2D, Some(b.tex));
-                gl.uniform_2_f32(loc.as_ref(), 0.0, step / a.h as f32);
-                gl.draw_arrays(glow::TRIANGLES, 0, 3);
-            }
         }
-        self.bind_frame();
-        self.apply_clip();
+        for i in 0..self.pyramid.len() {
+            let l = &self.pyramid[i];
+            let (dst, tex) = ((l.fbo, l.w, l.h), l.tex);
+            self.pass(src, dst, (0.5 / sw as f32, 0.5 / sh as f32), 0.0);
+            (src, sw, sh) = (tex, dst.1, dst.2);
+        }
+        self.end_passes();
         self.backdrop_ready = true;
+        self.blurred = None;
+        self.probe_data = None;
+        self.dirty = None;
     }
 
-    pub fn glass(&mut self, r: Rect, radius: f32, g: &Glass) {
-        if !self.backdrop_ready {
-            self.capture_backdrop(g.blur);
+    fn ensure_backdrop(&mut self, x0: f32, y0: f32, x1: f32, y1: f32) {
+        let stale = self
+            .dirty
+            .is_some_and(|[a, b, c, d]| a < x1 && c > x0 && b < y1 && d > y0);
+        if !self.backdrop_ready || stale {
+            self.capture();
         }
-        self.flush();
+    }
+
+    fn blur_level(&mut self, sigma_px: f32) -> glow::Texture {
+        let mut level = 0;
+        while level + 1 < self.pyramid.len() {
+            let k = self.pyramid[level].w as f32 / self.fb_w as f32;
+            if sigma_px * k <= 4.0 {
+                break;
+            }
+            level += 1;
+        }
+        let k = self.pyramid[level].w as f32 / self.fb_w as f32;
+        let sigma = (sigma_px * k).clamp(0.3, 4.5);
+        if let Some((l, s)) = self.blurred {
+            if l == level && (s - sigma).abs() < 0.05 {
+                return self.blur_a[level].tex;
+            }
+        }
+        self.begin_passes();
+        let src = self.pyramid[level].tex;
+        let a = &self.blur_a[level];
+        let b = &self.blur_b[level];
+        let (ad, at, bd, bt) = ((a.fbo, a.w, a.h), a.tex, (b.fbo, b.w, b.h), b.tex);
+        self.pass(src, bd, (1.0 / ad.1 as f32, 0.0), sigma);
+        self.pass(bt, ad, (0.0, 1.0 / ad.2 as f32), sigma);
+        self.end_passes();
+        self.blurred = Some((level, sigma));
+        at
+    }
+
+    pub fn levels(&mut self, r: Rect) -> Levels {
         let (x, y, w, h) = self.px(r);
-        let rad = (radius * self.scale).min(w * 0.5).min(h * 0.5);
-        let a = self.blur_a.as_ref().unwrap();
-        let s = self.scale;
+        self.ensure_backdrop(x, y, x + w, y + h);
+        if self.probe_data.is_none() {
+            self.begin_passes();
+            let l = &self.pyramid[3];
+            let (src, lw, lh) = (l.tex, l.w, l.h);
+            let p = self.probe.as_ref().unwrap();
+            let dst = (p.fbo, p.w, p.h);
+            self.pass(src, dst, (0.5 / lw as f32, 0.5 / lh as f32), 0.0);
+            let mut buf = vec![0u8; (PROBE_W * PROBE_H * 4) as usize];
+            unsafe {
+                self.gl.pixel_store_i32(glow::PACK_ALIGNMENT, 1);
+                self.gl.read_pixels(
+                    0,
+                    0,
+                    PROBE_W,
+                    PROBE_H,
+                    glow::RGBA,
+                    glow::UNSIGNED_BYTE,
+                    glow::PixelPackData::Slice(Some(&mut buf)),
+                );
+            }
+            self.end_passes();
+            self.probe_data = Some(buf);
+        }
+        let data = self.probe_data.as_ref().unwrap();
+        let at = |px: i32, py: i32| {
+            let px = px.clamp(0, PROBE_W - 1);
+            let py = PROBE_H - 1 - py.clamp(0, PROBE_H - 1);
+            let i = ((py * PROBE_W + px) * 4) as usize;
+            (0.2126 * data[i] as f32 + 0.7152 * data[i + 1] as f32 + 0.0722 * data[i + 2] as f32)
+                / 255.0
+        };
+        let (mut sum, mut sq, mut bright, mut detail) = (0.0, 0.0, 0.0, 0.0);
+        let n = 8;
+        for j in 0..n {
+            for i in 0..n {
+                let fx = x + w * (i as f32 + 0.5) / n as f32;
+                let fy = y + h * (j as f32 + 0.5) / n as f32;
+                let px = (fx / self.fb_w as f32 * PROBE_W as f32) as i32;
+                let py = (fy / self.fb_h as f32 * PROBE_H as f32) as i32;
+                let l = at(px, py);
+                sum += l;
+                sq += l * l;
+                if l >= 0.6 {
+                    bright += 1.0;
+                }
+                detail += (at(px + 1, py) - l).abs() + (at(px, py + 1) - l).abs();
+            }
+        }
+        let c = (n * n) as f32;
+        let luma = sum / c;
+        Levels {
+            luma,
+            contrast: (2.0 * (sq / c - luma * luma).max(0.0).sqrt()).min(1.0),
+            bright: bright / c,
+            detail: (4.0 * detail / c).min(1.0),
+        }
+    }
+
+    fn draw_glass(
+        &mut self,
+        blur: glow::Texture,
+        bounds: [f32; 4],
+        params: &[(&'static str, [f32; 4])],
+    ) {
+        let sharp = self.backdrop.as_ref().unwrap().tex;
+        let screen = self.loc(1, "u_screen");
+        let scale = self.loc(1, "u_scale");
+        let locs: Vec<_> = params.iter().map(|(n, v)| (self.loc(1, n), *v)).collect();
+        let [mut x0, mut y0, mut x1, mut y1] = bounds;
+        if let Some(c) = self.clip.last() {
+            let s = self.scale;
+            x0 = x0.max(c.x * s);
+            y0 = y0.max(c.y * s);
+            x1 = x1.min(c.right() * s);
+            y1 = y1.min(c.bottom() * s);
+        }
+        let (sx, sy) = (x0.floor() as i32, y0.floor() as i32);
+        let (sw, sh) = (x1.ceil() as i32 - sx, y1.ceil() as i32 - sy);
+        if sw <= 0 || sh <= 0 {
+            return;
+        }
         unsafe {
             let gl = &self.gl;
             gl.use_program(Some(self.glass));
-            let u = |n: &str| gl.get_uniform_location(self.glass, n);
-            gl.uniform_2_f32(u("u_screen").as_ref(), self.fb_w as f32, self.fb_h as f32);
-            gl.uniform_4_f32(u("u_panel").as_ref(), x, y, w, h);
-            gl.uniform_4_f32(u("u_tint").as_ref(), g.tint.r, g.tint.g, g.tint.b, g.tint.a);
-            gl.uniform_4_f32(u("u_rim").as_ref(), g.rim.r, g.rim.g, g.rim.b, g.rim.a);
-            let bezel = (10.0 * s).min(w.min(h) * 0.4);
-            gl.uniform_4_f32(u("u_params").as_ref(), rad, g.saturate, bezel, 1.2 * s);
+            gl.uniform_2_f32(screen.as_ref(), self.fb_w as f32, self.fb_h as f32);
+            gl.uniform_1_f32(scale.as_ref(), self.scale);
+            for (l, v) in locs {
+                gl.uniform_4_f32(l.as_ref(), v[0], v[1], v[2], v[3]);
+            }
+            gl.active_texture(glow::TEXTURE1);
+            gl.bind_texture(glow::TEXTURE_2D, Some(sharp));
             gl.active_texture(glow::TEXTURE0);
-            gl.bind_texture(glow::TEXTURE_2D, Some(a.tex));
+            gl.bind_texture(glow::TEXTURE_2D, Some(blur));
             gl.bind_vertex_array(Some(self.empty_vao));
             gl.enable(glow::SCISSOR_TEST);
-            let (sx, sy, sw, sh) = (
-                x.floor() as i32 - 1,
-                y.floor() as i32 - 1,
-                w.ceil() as i32 + 2,
-                h.ceil() as i32 + 2,
-            );
             gl.scissor(sx, self.fb_h as i32 - (sy + sh), sw, sh);
             gl.draw_arrays(glow::TRIANGLES, 0, 3);
         }
         self.apply_clip();
     }
 
-    pub fn invalidate_backdrop(&mut self) {
-        self.backdrop_ready = false;
+    pub fn glass(&mut self, r: Rect, radius: f32, g: &Glass) {
+        if r.w <= 0.5 || r.h <= 0.5 || self.opacity <= 0.0 {
+            return;
+        }
+        let (x, y, w, h) = self.px(r);
+        let s = self.scale;
+        let reach = g.frost * 2.0 * s;
+        self.ensure_backdrop(x - reach, y - reach, x + w + reach, y + h + reach);
+        self.flush();
+        let blur = if g.frost > 0.0 {
+            self.blur_level(g.frost * s)
+        } else {
+            self.backdrop.as_ref().unwrap().tex
+        };
+        let lim = (w * 0.5).min(h * 0.5);
+        let top = (radius * s).min(lim);
+        let bottom = (g.bottom_radius.unwrap_or(radius) * s).min(lim);
+        let (dy, sigma, alpha) = g.shadow;
+        let pad = (sigma * 3.0 + dy + 3.0) * s;
+        let press = match g.press {
+            Some((px, py, k)) if k > 0.0 => {
+                let rad = (r.w.max(r.h) * 0.9).clamp(36.0, 180.0) * s;
+                [(px + self.offset_x) * s, (py + self.offset_y) * s, rad, k]
+            }
+            _ => [0.0; 4],
+        };
+        let params = [
+            ("u_panel", [x, y, w, h]),
+            ("u_shape", [top, bottom, 0.0, self.opacity]),
+            ("u_face", [g.lift, g.gain, g.curve, g.saturation]),
+            ("u_bend", [g.bezel, g.pull, g.dim.clamp(0.0, 1.0), 1.0]),
+            ("u_light", [g.shine, g.sheen, g.hairline, g.hairline_cap]),
+            ("u_cast", [dy, sigma, alpha, 0.0]),
+            ("u_tint", [g.tint.r, g.tint.g, g.tint.b, g.tint.a]),
+            ("u_press", press),
+            ("u_extra", [g.frost, g.split, 0.0, 0.0]),
+        ];
+        self.draw_glass(blur, [x - pad, y - pad, x + w + pad, y + h + pad], &params);
+        self.mark_dirty(x, y, x + w, y + h);
+    }
+
+    pub fn scroll_edge(&mut self, r: Rect, solid: f32, blur: f32, tint: Color, opacity: f32) {
+        if opacity <= 0.0 || r.h <= 0.0 {
+            return;
+        }
+        let (x, y, w, h) = self.px(r);
+        self.ensure_backdrop(x, y, x + w, y + h);
+        self.flush();
+        let tex = self.blur_level(blur * self.scale);
+        let params = [
+            ("u_panel", [x, y, w, h]),
+            ("u_shape", [0.0, 0.0, 0.0, opacity * self.opacity]),
+            ("u_bend", [0.0, 0.0, 0.0, 1.0]),
+            ("u_tint", [tint.r, tint.g, tint.b, tint.a]),
+            ("u_extra", [blur, 0.0, 1.0, (solid / r.h).clamp(0.0, 0.99)]),
+        ];
+        self.draw_glass(tex, [x, y, x + w, y + h], &params);
+        self.mark_dirty(x, y, x + w, y + h);
     }
 }

@@ -1,5 +1,7 @@
+mod anim;
 mod font;
 mod gfx;
+mod glass;
 mod iconset;
 mod log;
 mod player;
@@ -151,10 +153,13 @@ fn run() -> Result<(), String> {
             next = pump.poll_event();
         }
         let now = Instant::now();
-        let dt = (now - last).as_secs_f32().min(0.1);
+        let dt = (now - last)
+            .as_secs_f32()
+            .min(if animating { 0.05 } else { 1.0 / 60.0 });
         last = now;
+        let was = animating;
         animating = app.update(dt);
-        if animating || app.needs_frame() {
+        if animating || was || app.needs_frame() {
             app.render(&mut r);
             r.g.present();
             window.gl_swap_window();

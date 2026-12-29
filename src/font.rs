@@ -333,7 +333,7 @@ impl Fonts {
             .unwrap();
         let content = lm.ascent - lm.descent;
         let baseline = (y + g.offset_y) * s + (st.line * s - content) * 0.5 + lm.ascent;
-        let start = x * s;
+        let start = (x + g.offset_x) * s;
         let mut pen = start;
         let mut prev: Option<(usize, char)> = None;
         for ch in text.chars() {
@@ -406,6 +406,15 @@ impl Fonts {
         lines
     }
 
+    pub fn symbol_fit(&self, ch: char, r: Rect, w: Weight) -> Rect {
+        let b = self.faces[w.index()].metrics(ch, 100.0).bounds;
+        if b.width <= 0.0 || b.height <= 0.0 {
+            return r;
+        }
+        let k = (r.w / b.width).min(r.h / b.height);
+        Rect::centered(r.cx(), r.cy(), b.width * k, b.height * k)
+    }
+
     pub fn symbol(&mut self, g: &mut Gfx, ch: char, r: Rect, w: Weight, c: Color) {
         let s = g.scale;
         let face = w.index();
@@ -415,7 +424,7 @@ impl Fonts {
         }
         let fit = (r.w * s / probe.width).min(r.h * s / probe.height) * 100.0;
         let gl = self.glyph(g, face, ch, fit.round().max(1.0));
-        let cx = r.cx() * s;
+        let cx = (r.cx() + g.offset_x) * s;
         let cy = (r.cy() + g.offset_y) * s;
         g.glyph(
             gl.slot,

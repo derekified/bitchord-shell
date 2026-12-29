@@ -1,10 +1,12 @@
+use crate::anim::{self, motion, Anims, Spring, Tween};
 use crate::font::Fonts;
 use crate::gfx::{Gfx, TexId};
+use crate::glass::Surface;
 use crate::iconset::Icons;
 use crate::player::{Player, Sleep};
 use crate::system::{BluetoothState, Cmd, Status, System, Update, WifiState};
 use crate::theme::{Color, Rect, Theme};
-use crate::ui::{ease, now_playing, settings, Action, Drag, Hit, Key, Panel, Screen, Scroll, Ui};
+use crate::ui::{now_playing, settings, Action, Drag, Hit, Key, Panel, Press, Screen, Scroll, Ui};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -34,6 +36,7 @@ pub struct Form {
     pub focus: usize,
     pub shift: bool,
     pub symbols: bool,
+    pub reveal: bool,
 }
 
 impl Default for Form {
@@ -43,6 +46,7 @@ impl Default for Form {
             focus: 0,
             shift: false,
             symbols: false,
+            reveal: false,
         }
     }
 }
@@ -57,11 +61,30 @@ struct Pointer {
     drag: Option<(Rect, Drag)>,
     vel: f32,
     at: Option<Instant>,
+    gesture: Option<Gesture>,
+    origin: f32,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Gesture {
+    Scroll,
+    Back,
+    Sheet,
+    Swipe,
 }
 
 pub struct Art {
     pub cover: TexId,
     pub blur: TexId,
+}
+
+#[derive(Clone, Copy)]
+pub struct Nav {
+    pub from: Screen,
+    pub push: bool,
+    pub scroll: Scroll,
+    pub toggle: f32,
+    pub t: Tween,
 }
 
 pub struct Shell {
@@ -73,9 +96,31 @@ pub struct Shell {
     pub panel: Panel,
     pub shown_panel: Panel,
     pub panel_t: f32,
+    panel_tw: Tween,
     pub art_scale: f32,
+    art_spring: Spring,
     pub sheet: Option<Sheet>,
     pub sheet_t: f32,
+    sheet_tw: Tween,
+    pub closing: bool,
+    pub sheet_drag: f32,
+    sheet_drag_spring: Spring,
+    pub keyboard_t: f32,
+    keyboard_tw: Tween,
+    pub nav: Option<Nav>,
+    cancelling: bool,
+    dirty_after: bool,
+    pub swipe: Spring,
+    pub track_fade: Tween,
+    shown_track: Option<PathBuf>,
+    pub transparency: f32,
+    pub dragging_glass: bool,
+    pub glass_press: Spring,
+    pub toggle_press: Spring,
+    toggle_spring: Spring,
+    toggle_drag: Option<f32>,
+    pub glass_dark: bool,
+    glass_hold: f32,
     pub form: Form,
     pub wifi: WifiState,
     pub bt: BluetoothState,
@@ -84,12 +129,14 @@ pub struct Shell {
     pub scanning: bool,
     pub editing: bool,
     pub toast: Option<(String, Instant)>,
+    pub toast_t: Tween,
     pub scroll: Scroll,
     pub panel_scroll: Scroll,
     pub sheet_scroll: Scroll,
     pub lyrics_follow: bool,
     pub lyrics_y: f32,
-    pub lyrics_moving: bool,
+    pub lyrics_target: Option<f32>,
+    lyrics_spring: Spring,
     pub scrub: Option<f32>,
     pub dragging_volume: bool,
     pub reorder: Option<(usize, f32)>,
@@ -98,6 +145,12 @@ pub struct Shell {
     pub thumbs: HashMap<PathBuf, Option<TexId>>,
     pub art_revision: u64,
     pub clock: String,
+    anims: Anims,
+    press: Press,
+    press_spring: Spring,
+    light_spring: Spring,
+    fade_tw: Tween,
+    width: f32,
     hits: Vec<Hit>,
     drags: Vec<(Rect, Drag)>,
     ptr: Pointer,
@@ -117,9 +170,31 @@ impl Shell {
             panel: Panel::Art,
             shown_panel: Panel::Art,
             panel_t: 0.0,
+            panel_tw: Tween::new(0.0),
             art_scale: 0.88,
+            art_spring: Spring::new(0.88),
             sheet: None,
             sheet_t: 0.0,
+            sheet_tw: Tween::new(0.0),
+            closing: false,
+            sheet_drag: 0.0,
+            sheet_drag_spring: Spring::default(),
+            keyboard_t: 0.0,
+            keyboard_tw: Tween::new(0.0),
+            nav: None,
+            cancelling: false,
+            dirty_after: false,
+            swipe: Spring::default(),
+            track_fade: Tween::new(1.0),
+            shown_track: None,
+            transparency: load_transparency(),
+            dragging_glass: false,
+            glass_press: Spring::default(),
+            toggle_press: Spring::default(),
+            toggle_spring: Spring::default(),
+            toggle_drag: None,
+            glass_dark: true,
+            glass_hold: 0.0,
             form: Form::default(),
             wifi: WifiState::default(),
             bt: BluetoothState::default(),
@@ -128,12 +203,14 @@ impl Shell {
             scanning: false,
             editing: false,
             toast: None,
+            toast_t: Tween::new(0.0),
             scroll: Scroll::default(),
             panel_scroll: Scroll::default(),
             sheet_scroll: Scroll::default(),
             lyrics_follow: true,
             lyrics_y: 0.0,
-            lyrics_moving: false,
+            lyrics_target: None,
+            lyrics_spring: Spring::default(),
             scrub: None,
             dragging_volume: false,
             reorder: None,
@@ -142,6 +219,12 @@ impl Shell {
             thumbs: HashMap::new(),
             art_revision: 0,
             clock: String::new(),
+            anims: Anims::default(),
+            press: Press::default(),
+            press_spring: Spring::default(),
+            light_spring: Spring::default(),
+            fade_tw: Tween::new(0.0),
+            width: r.g.width,
             hits: Vec::new(),
             drags: Vec::new(),
             ptr: Pointer::default(),
@@ -160,6 +243,10 @@ impl Shell {
             "bluetooth" | "bt" => {
                 s.go(Screen::Settings);
                 s.go(Screen::Bluetooth);
+            }
+            "glass" => {
+                s.go(Screen::Settings);
+                s.go(Screen::Glass);
             }
             "sync" => {
                 s.go(Screen::Settings);
@@ -183,6 +270,7 @@ impl Shell {
             }
             _ => {}
         }
+        s.nav = None;
         s
     }
 
@@ -199,29 +287,66 @@ impl Shell {
             return;
         }
         self.stack.push(self.screen);
-        self.enter(s);
+        self.transition(s, true, 0.0);
+    }
+
+    fn transition(&mut self, to: Screen, push: bool, start: f32) {
+        let mut t = Tween::new(start);
+        t.go(1.0, motion().page);
+        let nav = Nav {
+            from: self.screen,
+            push,
+            scroll: self.scroll,
+            toggle: self.toggle_t,
+            t,
+        };
+        self.enter(to);
+        self.cancelling = false;
+        self.nav = Some(nav);
     }
 
     fn enter(&mut self, s: Screen) {
         self.screen = s;
         self.sheet = None;
+        self.closing = false;
+        self.sheet_tw.set(0.0);
+        self.sheet_t = 0.0;
+        self.sheet_drag = 0.0;
+        self.keyboard_tw.set(0.0);
+        self.keyboard_t = 0.0;
         self.editing = false;
         self.scroll = Scroll::default();
         self.toggle_t = if self.toggle_on() { 1.0 } else { 0.0 };
+        self.toggle_spring = Spring::new(self.toggle_t);
+        self.toggle_press = Spring::default();
+        self.toggle_drag = None;
         self.watch();
     }
 
     fn back(&mut self) {
-        if self.sheet.is_some() {
+        if self.sheet.is_some() && !self.closing {
             self.close_sheet();
         } else if let Some(s) = self.stack.pop() {
-            self.enter(s);
+            self.transition(s, false, 0.0);
         } else if self.panel != Panel::Art {
             self.set_panel(Panel::Art);
         }
     }
 
-    fn toggle_on(&self) -> bool {
+    fn toggle_for(&self, s: Screen) -> f32 {
+        let on = match s {
+            Screen::Wifi => self.wifi.radio_on,
+            Screen::Bluetooth => self.bt.powered,
+            _ => false,
+        };
+        if on {
+            1.0
+        } else {
+            0.0
+        }
+    }
+
+    pub fn toggle_on(&self) -> bool {
         match self.screen {
             Screen::Wifi => self.wifi.radio_on,
             Screen::Bluetooth => self.bt.powered,
@@ -236,25 +361,49 @@ impl Shell {
             self.shown_panel = p;
             self.panel_scroll = Scroll::default();
             self.lyrics_follow = true;
+            self.lyrics_target = None;
+            if p == Panel::Lyrics {
+                self.lyrics_y = 0.0;
+                self.lyrics_spring = Spring::default();
+            }
         }
     }
 
     fn open(&mut self, s: Sheet) {
         if self.sheet.is_none() {
+            self.sheet_tw.set(0.0);
             self.sheet_t = 0.0;
+            self.keyboard_tw.set(0.0);
         }
+        if self.closing {
+            self.sheet_tw.set(self.sheet_t);
+        }
+        self.closing = false;
+        self.sheet_drag = 0.0;
+        self.sheet_drag_spring = Spring::default();
         self.sheet = Some(s);
         self.sheet_scroll = Scroll::default();
         self.watch();
     }
 
     fn close_sheet(&mut self) {
-        self.sheet = None;
-        self.watch();
+        if self.sheet.is_some() {
+            self.closing = true;
+        }
     }
 
     pub fn notify(&mut self, msg: impl Into<String>) {
         self.toast = Some((msg.into(), Instant::now()));
+        self.toast_t.go(1.0, motion().toast_in);
+    }
+
+    pub fn snap_lyrics(&mut self, y: f32) {
+        self.lyrics_y = y;
+        self.lyrics_spring = Spring::new(y);
+    }
+
+    pub fn sheet_offset(&self, travel: f32) -> f32 {
+        (1.0 - self.sheet_t) * travel + self.sheet_drag * self.sheet_t
     }
 
     pub fn act(&mut self, a: Action) {
@@ -397,6 +546,12 @@ impl Shell {
             Action::Key(k) => self.key(k),
             Action::Field(i) => self.form.focus = i,
             Action::Submit => self.submit(),
+            Action::ClearField(i) => self.form.fields[i].clear(),
+            Action::Reveal => self.form.reveal = !self.form.reveal,
+            Action::GlassPreset(i) => {
+                self.transparency = i as f32 / 4.0;
+                save_transparency(self.transparency);
+            }
             Action::Noop => {}
         }
     }
@@ -472,7 +627,7 @@ impl Shell {
     }
 
     pub fn text_input(&mut self, s: &str) {
-        if matches!(self.sheet, Some(Sheet::Join { .. })) {
+        if matches!(self.sheet, Some(Sheet::Join { .. })) && !self.closing {
             let f = &mut self.form;
             f.fields[f.focus].push_str(s);
             self.dirty = true;
@@ -482,7 +637,7 @@ impl Shell {
     pub fn keyboard(&mut self, k: sdl2::keyboard::Keycode) -> bool {
         use sdl2::keyboard::Keycode as K;
         self.dirty = true;
-        if matches!(self.sheet, Some(Sheet::Join { .. })) {
+        if matches!(self.sheet, Some(Sheet::Join { .. })) && !self.closing {
             match k {
                 K::Backspace => self.key(Key::Back),
                 K::Return | K::KpEnter => self.key(Key::Enter),
@@ -550,6 +705,17 @@ impl Shell {
             .find(|h| h.rect.contains(x, y))
             .map(|h| h.action.clone());
         self.active_scroll().vel = 0.0;
+        self.press = Press {
+            action: action.clone(),
+            at: (x, y),
+            held: action.is_some(),
+            amount: 0.0,
+            light: 0.0,
+            fade: if action.is_some() { 1.0 } else { 0.0 },
+        };
+        self.press_spring = Spring::default();
+        self.light_spring = Spring::default();
+        self.fade_tw.set(self.press.fade);
         self.ptr = Pointer {
             down: true,
             start: (x, y),
@@ -559,9 +725,13 @@ impl Shell {
             drag,
             vel: 0.0,
             at: Some(Instant::now()),
+            gesture: None,
+            origin: self.toggle_t,
         };
         if let Some((r, d)) = drag {
-            self.apply_drag(r, d, x, y);
+            if d != Drag::Toggle {
+                self.apply_drag(r, d, x, y);
+            }
         }
         self.dirty = true;
     }
@@ -578,7 +748,20 @@ impl Shell {
                 let (from, _) = self.reorder.unwrap_or((i, y));
                 self.reorder = Some((from, y));
             }
+            Drag::Toggle => {
+                let dx = x - self.ptr.start.0;
+                self.toggle_drag =
+                    Some((self.ptr.origin + dx / settings::TOGGLE_TRAVEL).clamp(0.0, 1.0));
+            }
+            Drag::Transparency => {
+                self.dragging_glass = true;
+                self.transparency = v;
+            }
         }
+    }
+
+    fn release_press(&mut self) {
+        self.press.held = false;
     }
 
     pub fn pointer_move(&mut self, x: f32, y: f32) {
@@ -591,6 +774,9 @@ impl Shell {
             self.ptr.moved = true;
         }
         if let Some((r, d)) = self.ptr.drag {
+            if d == Drag::Toggle && !self.ptr.moved {
+                return;
+            }
             self.apply_drag(r, d, x, y);
             if let Drag::Reorder(i) = d {
                 let row = now_playing::QUEUE_ROW;
@@ -613,6 +799,7 @@ impl Shell {
         }
         if self.ptr.moved {
             self.ptr.action = None;
+            self.release_press();
             let delta = self.ptr.last.1 - y;
             let now = Instant::now();
             let dt = self
@@ -620,17 +807,69 @@ impl Shell {
                 .at
                 .map_or(0.016, |t| (now - t).as_secs_f32())
                 .max(0.004);
-            self.ptr.vel = self.ptr.vel * 0.6 + (delta / dt) * 0.4;
+            let open = self.sheet.is_some() && !self.closing;
+            let gesture = *self.ptr.gesture.get_or_insert_with(|| {
+                let horizontal = dx.abs() > dy.abs();
+                if open {
+                    if !horizontal
+                        && dy > 0.0
+                        && self.sheet_scroll.y <= 0.0
+                        && !matches!(self.sheet, Some(Sheet::Join { .. }))
+                    {
+                        Gesture::Sheet
+                    } else {
+                        Gesture::Scroll
+                    }
+                } else if self.screen != Screen::Player
+                    && horizontal
+                    && dx > 0.0
+                    && self.ptr.start.0 < 24.0
+                {
+                    Gesture::Back
+                } else if self.screen == Screen::Player && self.panel == Panel::Art && horizontal {
+                    Gesture::Swipe
+                } else {
+                    Gesture::Scroll
+                }
+            });
+            let step = if matches!(gesture, Gesture::Back | Gesture::Swipe) {
+                x - self.ptr.last.0
+            } else {
+                delta
+            };
+            self.ptr.vel = self.ptr.vel * 0.6 + (step / dt) * 0.4;
             self.ptr.at = Some(now);
-            if self.screen == Screen::Player
-                && self.sheet.is_none()
-                && self.panel == Panel::Lyrics
-                && self.lyrics_follow
-            {
-                self.lyrics_follow = false;
-                self.panel_scroll.y = self.lyrics_y;
+            match gesture {
+                Gesture::Back => {
+                    let t = (dx / self.width).clamp(0.0, 1.0);
+                    if let Some(&prev) = self.stack.last() {
+                        self.cancelling = false;
+                        self.nav = Some(Nav {
+                            from: prev,
+                            push: false,
+                            scroll: Scroll::default(),
+                            toggle: self.toggle_for(prev),
+                            t: Tween::new(t),
+                        });
+                    }
+                }
+                Gesture::Sheet => {
+                    self.sheet_drag = dy.max(0.0);
+                    self.sheet_drag_spring = Spring::new(self.sheet_drag);
+                }
+                Gesture::Swipe => self.swipe = Spring::new(dx * 0.35),
+                Gesture::Scroll => {
+                    if self.screen == Screen::Player
+                        && self.sheet.is_none()
+                        && self.panel == Panel::Lyrics
+                        && self.lyrics_follow
+                    {
+                        self.lyrics_follow = false;
+                        self.panel_scroll.y = self.lyrics_y;
+                    }
+                    self.active_scroll().by(delta);
+                }
             }
-            self.active_scroll().by(delta);
         }
         self.ptr.last = (x, y);
     }
@@ -640,6 +879,7 @@ impl Shell {
             return;
         }
         self.dirty = true;
+        self.release_press();
         let p = std::mem::take(&mut self.ptr);
         if let Some((_, d)) = p.drag {
             match d {
@@ -655,6 +895,23 @@ impl Shell {
                     self.player.save();
                 }
                 Drag::Reorder(_) => self.reorder = None,
+                Drag::Toggle => {
+                    let next = match self.toggle_drag.take() {
+                        Some(v) => v > 0.5,
+                        None => !self.toggle_on(),
+                    };
+                    if next != self.toggle_on() {
+                        self.act(if self.screen == Screen::Wifi {
+                            Action::WifiToggle
+                        } else {
+                            Action::BtToggle
+                        });
+                    }
+                }
+                Drag::Transparency => {
+                    self.dragging_glass = false;
+                    save_transparency(self.transparency);
+                }
             }
             return;
         }
@@ -665,40 +922,59 @@ impl Shell {
             return;
         }
         let (dx, dy) = (x - p.start.0, y - p.start.1);
+        match p.gesture {
+            Some(Gesture::Back) => {
+                let t = self.nav.map_or(0.0, |n| n.t.value);
+                self.nav = None;
+                if t > 0.35 || p.vel > 500.0 {
+                    if let Some(prev) = self.stack.pop() {
+                        self.transition(prev, false, t);
+                    }
+                } else if let Some(&prev) = self.stack.last() {
+                    let mut tw = Tween::new(t);
+                    tw.go(0.0, motion().page);
+                    self.nav = Some(Nav {
+                        from: prev,
+                        push: false,
+                        scroll: Scroll::default(),
+                        toggle: self.toggle_for(prev),
+                        t: tw,
+                    });
+                    self.cancelling = true;
+                }
+                return;
+            }
+            Some(Gesture::Sheet) => {
+                if self.sheet_drag > 100.0 || p.vel < -600.0 {
+                    self.close_sheet();
+                }
+                return;
+            }
+            Some(Gesture::Swipe) => {
+                if dx.abs() > 70.0 {
+                    self.act(if dx < 0.0 {
+                        Action::Next
+                    } else {
+                        Action::Previous
+                    });
+                    self.swipe = Spring::new(-dx.signum() * 40.0);
+                }
+                return;
+            }
+            _ => {}
+        }
         if p.start.1 < self.status_h + 10.0 && dy > 60.0 && self.screen == Screen::Player {
             self.go(Screen::Settings);
-        } else if p.start.1 > height - 30.0 && dy < -60.0 {
+        } else if p.start.1 > height - 30.0 && dy < -60.0 && self.screen != Screen::Player {
             self.stack.clear();
-            self.enter(Screen::Player);
-        } else if self.screen != Screen::Player
-            && self.sheet.is_none()
-            && p.start.0 < 24.0
-            && dx > 80.0
-        {
-            self.back();
-        } else if self.screen == Screen::Player
-            && self.sheet.is_none()
-            && self.panel == Panel::Art
-            && dx.abs() > 70.0
-            && dx.abs() > dy.abs() * 1.5
-        {
-            self.act(if dx < 0.0 {
-                Action::Next
-            } else {
-                Action::Previous
-            });
-        } else if self.sheet.is_some()
-            && self.sheet_scroll.y <= 0.0
-            && dy > 120.0
-            && !matches!(self.sheet, Some(Sheet::Join { .. }))
-        {
-            self.close_sheet();
+            self.transition(Screen::Player, false, 0.0);
         } else {
             self.active_scroll().vel = p.vel.clamp(-4000.0, 4000.0);
         }
     }
 
     pub fn update(&mut self, dt: f32) -> bool {
+        let m = motion();
         let mut anim = false;
         for u in self.system.drain() {
             self.dirty = true;
@@ -719,40 +995,146 @@ impl Shell {
             self.clock = clock;
             self.dirty = true;
         }
-        if self
-            .toast
-            .as_ref()
-            .is_some_and(|(_, t)| t.elapsed() > Duration::from_millis(2600))
-        {
-            self.toast = None;
-            self.dirty = true;
+        let track = self.player.current().map(|t| t.path.clone());
+        if track != self.shown_track {
+            if self.shown_track.is_some() {
+                self.track_fade.set(0.0);
+                self.track_fade.go(1.0, m.normal);
+            }
+            self.shown_track = track;
         }
+        anim |= self.track_fade.step(dt);
+
+        if let Some((_, t)) = &self.toast {
+            if t.elapsed() > Duration::from_millis(2600) {
+                self.toast_t.go(0.0, m.toast_out);
+            }
+            anim |= self.toast_t.step(dt);
+            if self.toast_t.value == 0.0 && t.elapsed() > Duration::from_millis(2600) {
+                self.toast = None;
+                self.dirty = true;
+            }
+        }
+
         let pt = if self.panel == Panel::Art { 0.0 } else { 1.0 };
-        anim |= ease(&mut self.panel_t, pt, dt, 14.0);
+        anim |= self.panel_tw.track(pt, m.page, dt);
+        self.panel_t = self.panel_tw.value;
         if self.panel_t == 0.0 {
             self.shown_panel = Panel::Art;
         }
         let at = if self.player.audio.playing { 1.0 } else { 0.88 };
-        anim |= ease(&mut self.art_scale, at, dt, 10.0);
+        anim |= self.art_spring.step(at, m.bouncy, dt);
+        self.art_scale = self.art_spring.x;
+
         if self.sheet.is_some() {
-            anim |= ease(&mut self.sheet_t, 1.0, dt, 18.0);
+            let (to, timing) = if self.closing {
+                (0.0, m.sheet_out)
+            } else {
+                (1.0, m.sheet_in)
+            };
+            anim |= self.sheet_tw.track(to, timing, dt);
+            self.sheet_t = self.sheet_tw.value;
+            let kb = matches!(self.sheet, Some(Sheet::Join { .. })) && !self.closing;
+            anim |= self.keyboard_tw.track(
+                if kb { 1.0 } else { 0.0 },
+                if kb { m.keyboard_in } else { m.keyboard_out },
+                dt,
+            );
+            self.keyboard_t = self.keyboard_tw.value;
+            if !self.closing && self.ptr.gesture != Some(Gesture::Sheet) {
+                anim |= self.sheet_drag_spring.step(0.0, m.gentle, dt);
+                self.sheet_drag = self.sheet_drag_spring.x;
+            }
+            if self.closing && self.sheet_t == 0.0 {
+                self.sheet = None;
+                self.closing = false;
+                self.sheet_drag = 0.0;
+                self.sheet_drag_spring = Spring::default();
+                self.watch();
+                self.dirty = true;
+            }
         }
-        let tt = if self.toggle_on() { 1.0 } else { 0.0 };
-        anim |= ease(&mut self.toggle_t, tt, dt, 20.0);
+
+        if self.ptr.gesture != Some(Gesture::Back) {
+            if let Some(nav) = &mut self.nav {
+                if nav.t.step(dt) {
+                    anim = true;
+                } else {
+                    self.nav = None;
+                    self.cancelling = false;
+                    self.dirty = true;
+                }
+            }
+        }
+        if self.ptr.gesture != Some(Gesture::Swipe) {
+            anim |= self.swipe.step(0.0, m.snappy, dt);
+        }
+
+        let target = self
+            .toggle_drag
+            .unwrap_or(if self.toggle_on() { 1.0 } else { 0.0 });
+        let spec = if self.toggle_drag.is_some() {
+            anim::DRAG
+        } else {
+            anim::KNOB
+        };
+        anim |= self.toggle_spring.step(target, spec, dt);
+        self.toggle_t = self.toggle_spring.x;
+        let held = matches!(self.ptr.drag, Some((_, Drag::Toggle)));
+        let travelling = self.toggle_drag.is_none() && (self.toggle_t - target).abs() > 0.08;
+        anim |= self
+            .toggle_press
+            .step(if held || travelling { 1.0 } else { 0.0 }, anim::PRESS, dt);
+        anim |= self
+            .glass_press
+            .step(if self.dragging_glass { 1.0 } else { 0.0 }, anim::PRESS, dt);
+
+        let held = self.press.held;
+        anim |= self
+            .press_spring
+            .step(if held { 1.0 } else { 0.0 }, anim::PRESS, dt);
+        anim |= self.light_spring.step(
+            if held { 1.0 } else { 0.0 },
+            if held {
+                anim::LIGHT_RISE
+            } else {
+                anim::LIGHT_FADE
+            },
+            dt,
+        );
+        if !held {
+            anim |= self.fade_tw.track(0.0, m.fade_out, dt);
+        }
+        self.press.amount = self.press_spring.x;
+        self.press.light = self.light_spring.x;
+        self.press.fade = self.fade_tw.value;
+
+        if self.panel == Panel::Lyrics {
+            if self.lyrics_follow {
+                if let Some(t) = self.lyrics_target {
+                    anim |= self.lyrics_spring.step(t, m.gentle, dt);
+                    self.lyrics_y = self.lyrics_spring.x;
+                    self.panel_scroll.y = self.lyrics_y;
+                }
+            } else {
+                self.lyrics_y = self.panel_scroll.y;
+                self.lyrics_spring = Spring::new(self.lyrics_y);
+            }
+        }
         if !self.ptr.down {
             anim |= self.active_scroll().step(dt);
         }
-        if self.panel == Panel::Lyrics && !self.lyrics_follow {
-            self.lyrics_y = self.panel_scroll.y;
-        }
-        anim || self.busy.is_some()
+        self.anims.dt += dt;
+        anim || self.anims.moving
+            || self.busy.is_some()
             || self.scanning
             || (self.screen == Screen::Bluetooth && self.bt.discovering)
+            || (matches!(self.sheet, Some(Sheet::Join { .. })) && !self.closing)
     }
 
     pub fn needs_frame(&self) -> bool {
         self.dirty
-            || self.lyrics_moving
+            || self.anims.moving
             || self.player.audio.playing
             || self.player.loading
             || self.player.lyrics_loading
@@ -791,8 +1173,8 @@ impl Shell {
                 } else {
                     img
                 };
-                let small = cover.resize_exact(128, 128, image::imageops::FilterType::Triangle);
-                let blur = image::imageops::blur(&small.to_rgba8(), 14.0);
+                let small = cover.resize_exact(256, 256, image::imageops::FilterType::Triangle);
+                let blur = image::imageops::blur(&small.to_rgba8(), 28.0);
                 Art {
                     cover: g.upload(&cover.to_rgba8()),
                     blur: g.upload(&blur),
@@ -802,29 +1184,114 @@ impl Shell {
         self.art.insert(path, art);
     }
 
+    fn draw_screen(&mut self, ui: &mut Ui) {
+        match self.screen {
+            Screen::Player => now_playing::draw(ui, self),
+            _ => settings::draw(ui, self),
+        }
+    }
+
+    fn draw_other(&mut self, ui: &mut Ui, nav: Nav, offset: f32) {
+        let saved = (
+            self.screen,
+            self.scroll,
+            self.toggle_t,
+            self.editing,
+            self.sheet.take(),
+        );
+        self.screen = nav.from;
+        self.scroll = nav.scroll;
+        self.toggle_t = nav.toggle;
+        self.editing = false;
+        let press = std::mem::take(&mut self.toggle_press);
+        ui.g.offset_x = offset;
+        self.draw_screen(ui);
+        ui.g.offset_x = 0.0;
+        self.toggle_press = press;
+        (
+            self.screen,
+            self.scroll,
+            self.toggle_t,
+            self.editing,
+            self.sheet,
+        ) = saved;
+    }
+
     pub fn render(&mut self, r: &mut Renderer) {
         self.ensure_art(&mut r.g);
-        self.lyrics_moving = false;
+        self.width = r.g.width;
         let bg = if self.screen == Screen::Player {
             Color::hex(0x121212)
         } else {
             r.theme.grouped
         };
         r.g.begin(bg);
-        let pressed = self.ptr.action.clone();
         let time = self.start.elapsed().as_secs_f32();
-        let mut ui = Ui::new(&mut r.g, &mut r.fonts, &r.icons, &r.theme, pressed, time);
-        match self.screen {
-            Screen::Player => now_playing::draw(&mut ui, self),
-            _ => settings::draw(&mut ui, self),
+        let mut anims = std::mem::take(&mut self.anims);
+        anims.dt = anims.dt.min(0.05);
+        anims.begin();
+        let mut ui = Ui::new(
+            &mut r.g,
+            &mut r.fonts,
+            &r.icons,
+            &r.theme,
+            self.press.clone(),
+            anims,
+            self.transparency,
+            time,
+        );
+        let (w, h) = (ui.w(), ui.h());
+        match self.nav {
+            Some(nav) => {
+                let t = nav.t.value;
+                let interactive = self.ptr.gesture == Some(Gesture::Back) || self.cancelling;
+                let (under_x, over_x, dim) = if nav.push {
+                    (-0.3 * w * t, w * (1.0 - t), 0.2 * t)
+                } else {
+                    (-0.3 * w * (1.0 - t), w * t, 0.2 * (1.0 - t))
+                };
+                let current_on_top = nav.push || interactive;
+                if current_on_top {
+                    self.draw_other(&mut ui, nav, under_x);
+                } else {
+                    ui.g.offset_x = under_x;
+                    self.draw_screen(&mut ui);
+                    ui.g.offset_x = 0.0;
+                }
+                ui.g.rect(Rect::new(0.0, 0.0, w, h), 0.0, Color::black(dim));
+                ui.g.shadow(
+                    Rect::new(over_x, 0.0, w, h),
+                    0.0,
+                    24.0,
+                    0.0,
+                    Color::black(0.12),
+                );
+                ui.g.push_clip(Rect::new(over_x, 0.0, w, h));
+                if current_on_top {
+                    ui.hits.clear();
+                    ui.drags.clear();
+                    ui.g.offset_x = over_x;
+                    self.draw_screen(&mut ui);
+                    ui.g.offset_x = 0.0;
+                } else {
+                    let hits = std::mem::take(&mut ui.hits);
+                    let drags = std::mem::take(&mut ui.drags);
+                    self.draw_other(&mut ui, nav, over_x);
+                    ui.hits = hits;
+                    ui.drags = drags;
+                }
+                ui.g.pop_clip();
+            }
+            None => self.draw_screen(&mut ui),
         }
         if let Some((msg, _)) = &self.toast {
-            let st = ui.t.subheadline.weight(crate::font::Weight::Medium);
-            let w = (ui.measure(msg, st) + 36.0).min(ui.w() - 32.0);
-            let rect = Rect::new((ui.w() - w) * 0.5, ui.t.status_h + 8.0, w, 40.0);
-            ui.g.invalidate_backdrop();
+            let st = ui.t.subheadline.weight(crate::font::Weight::Semibold);
+            let tw = (ui.measure(msg, st) + 32.0).min(w - ui.t.margin * 2.0);
+            let rest = ui.t.safe_top + 8.0;
+            let y = -60.0 + (rest + 60.0) * self.toast_t.value;
+            let rect = Rect::new((w - tw) * 0.5, y, tw, 44.0);
             let dark = self.screen == Screen::Player;
-            ui.glass(rect, 20.0, dark);
+            ui.glass(rect, ui.t.toast_radius, Surface::Panel, dark);
             let ink = if dark { Color::white(1.0) } else { ui.t.label };
             ui.line(
                 Rect::new(rect.x + 16.0, rect.y, rect.w - 32.0, rect.h),
@@ -836,8 +1303,38 @@ impl Shell {
         }
         self.hits = ui.hits;
         self.drags = ui.drags;
-        self.dirty = false;
+        self.anims = ui.anims;
+        self.anims.end();
+        self.dirty = std::mem::take(&mut self.dirty_after);
     }
+
+    pub fn adapt_tone(&mut self, l: crate::gfx::Levels) {
+        let want = crate::glass::tone_over(l, self.glass_dark);
+        if want == self.glass_dark {
+            self.glass_hold = 0.0;
+        } else {
+            self.glass_hold += 1.0 / 60.0;
+            if self.glass_hold >= 0.35 {
+                self.glass_dark = want;
+                self.glass_hold = 0.0;
+            } else {
+                self.dirty_after = true;
+            }
+        }
+    }
+}
+
+fn load_transparency() -> f32 {
+    std::fs::read_to_string(crate::player::state_dir().join("glass"))
+        .ok()
+        .and_then(|s| s.trim().parse::<f32>().ok())
+        .map_or(0.5, |v| v.clamp(0.0, 1.0))
+}
+
+fn save_transparency(v: f32) {
+    let dir = crate::player::state_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = std::fs::write(dir.join("glass"), v.to_string());
 }
 
 pub struct Renderer {

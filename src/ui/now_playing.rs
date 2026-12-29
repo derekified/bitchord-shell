@@ -1,6 +1,8 @@
 use super::{Action, Drag, Panel, Screen, Ui};
+use crate::anim::motion;
 use crate::font::{Align, Style, Weight};
 use crate::gfx::TexId;
+use crate::glass::Surface;
 use crate::player::library::Track;
 use crate::player::{Repeat, Sleep};
 use crate::shell::{Sheet, Shell};
@@ -100,6 +102,8 @@ pub fn draw(ui: &mut Ui, s: &mut Shell) {
         .and_then(|t| s.art.get(&t.path))
         .and_then(|a| a.as_ref())
         .map(|a| (a.cover, a.blur));
+    ui.g.rect(Rect::new(0.0, 0.0, sw, sh), 0.0, Color::hex(0x121212));
+    let fade = s.track_fade.value;
     if let Some((_, blur)) = art {
         ui.g.image(blur, Rect::new(0.0, 0.0, sw, sh), 0.0, 1.0);
         ui.g.gradient(
@@ -123,7 +127,12 @@ pub fn draw(ui: &mut Ui, s: &mut Shell) {
     if let Some((c, _)) = art {
         if t < 1.0 {
             let full = Rect::new(0.0, 0.0, sw, (credits_y + 60.0).max(sw * 0.9));
-            ui.g.image_fade(c, full, 0.38, 1.0 - t);
+            ui.g.image_fade(
+                c,
+                full.offset(s.swipe.x * 0.5, 0.0),
+                0.38,
+                (1.0 - t) * (0.4 + 0.6 * fade),
+            );
             ui.g.gradient(
                 Rect::new(0.0, 0.0, sw, top + 70.0),
                 0.0,
@@ -173,7 +182,9 @@ pub fn draw(ui: &mut Ui, s: &mut Shell) {
         ui.g.opacity = 1.0;
         ui.hit(thumb_r, Action::Panel(Panel::Art));
     }
-    draw_credits(ui, s, track.as_ref(), credits, t);
+    ui.g.opacity = 0.3 + 0.7 * fade;
+    draw_credits(ui, s, track.as_ref(), credits.offset(s.swipe.x, 0.0), t);
+    ui.g.opacity = 1.0;
 
     if t > 0.0 {
         let area = Rect::new(
@@ -182,7 +193,9 @@ pub fn draw(ui: &mut Ui, s: &mut Shell) {
             cw,
             deck_y - (header_y + THUMB + 16.0) - 8.0,
         );
-        ui.g.opacity = t;
+        let swap = ui.appear(("panel", s.shown_panel as u8), motion().fast);
+        ui.g.opacity = t * swap;
+        let area = area.offset(0.0, 24.0 * (1.0 - t) + 8.0 * (1.0 - swap));
         match s.shown_panel {
             Panel::Lyrics => draw_lyrics(ui, s, area),
             Panel::Queue => draw_queue(ui, s, area),
@@ -208,9 +221,11 @@ pub fn draw(ui: &mut Ui, s: &mut Shell) {
 }
 
 fn disc(ui: &mut Ui, cx: f32, cy: f32, icon: &str, active: bool, a: Action) {
-    let pressed = ui.is_pressed(&a);
-    ui.g.circle(cx, cy, 34.0, w(if active || pressed { 0.34 } else { 0.18 }));
-    ui.icon_w(icon, cx, cy, 16.0, Weight::Semibold, w(1.0));
+    let on = ui.toggle_anim(("disc", icon.split('.').next()), active);
+    let p = ui.press_of(&a);
+    let k = 1.0 - 0.12 * p;
+    ui.g.circle(cx, cy, 34.0 * k, w(0.18 + 0.16 * on.max(p.clamp(0.0, 1.0))));
+    ui.icon_w(icon, cx, cy, 16.0 * k, Weight::Semibold, w(1.0));
     ui.hit(Rect::centered(cx, cy, 42.0, 44.0), a);
 }
 
@@ -312,6 +327,10 @@ fn draw_lyric_strip(ui: &mut Ui, s: &Shell, r: Rect) {
     };
     let shown = ui.f.ellipsize(ui.g, &text, st, r.w - 18.0);
     let tw = ui.measure(&shown, st);
+    let base = ui.g.opacity;
+    let k = ui.appear(("strip", &text), motion().normal);
+    ui.g.opacity = base * k;
+    let r = r.offset(0.0, 6.0 * (1.0 - k));
     ui.line(
         Rect::new(r.x, r.y, r.w - 18.0, r.h),
         &shown,
@@ -327,6 +346,7 @@ fn draw_lyric_strip(ui: &mut Ui, s: &Shell, r: Rect) {
         Weight::Semibold,
         w(0.6),
     );
+    ui.g.opacity = base;
     ui.hit(r, Action::Panel(Panel::Lyrics));
 }
 
@@ -350,14 +370,8 @@ fn draw_deck(ui: &mut Ui, s: &Shell, track: Option<&Track>, r: Rect) {
     };
     let frac = if dur > 0.0 { (pos / dur) as f32 } else { 0.0 };
     let scrub = Rect::new(r.x, r.y, r.w, 24.0);
-    slider(
-        ui,
-        scrub,
-        frac,
-        if s.scrub.is_some() { 12.0 } else { 7.0 },
-        0.92,
-        0.26,
-    );
+    let thick = 7.0 + 5.0 * ui.toggle_anim("scrub", s.scrub.is_some());
+    slider(ui, scrub, frac, thick, 0.92, 0.26);
     if track.is_some() {
         ui.drag(Rect::new(r.x, r.y - 6.0, r.w, 36.0), Drag::Scrub);
     }
@@ -411,10 +425,19 @@ fn draw_deck(ui: &mut Ui, s: &Shell, track: Option<&Track>, r: Rect) {
         (r.cx(), play_icon, 50.0, Action::PlayPause),
         (r.cx() + spread, "forward.fill", 44.0, Action::Next),
     ] {
-        let pressed = ui.is_pressed(&a);
-        let sz = size * k * if pressed { 0.88 } else { 1.0 };
-        if pressed {
-            ui.g.circle(cx, transport_cy, 72.0 * k, w(0.12));
+        let pr = ui.press_of(&a);
+        let mut sz = size * k * (1.0 - 0.12 * pr);
+        if pr > 0.01 {
+            ui.g.circle(
+                cx,
+                transport_cy,
+                72.0 * k * (0.8 + 0.2 * pr),
+                w(0.12 * pr.clamp(0.0, 1.0)),
+            );
+        }
+        if a == Action::PlayPause {
+            let pop = ui.appear(("play", icon), motion().scale_in);
+            sz *= 0.85 + 0.15 * pop;
         }
         ui.icon(icon, cx, transport_cy, sz, w(enabled));
         ui.hit(Rect::centered(cx, transport_cy, 84.0, 80.0 * k), a);
@@ -435,14 +458,8 @@ fn draw_deck(ui: &mut Ui, s: &Shell, track: Option<&Track>, r: Rect) {
     );
     ui.icon("speaker.wave.3.fill", r.right() - 10.0, vcy, 18.0, w(0.6));
     let vr = Rect::new(r.x + 30.0, vol_y, r.w - 60.0, 24.0);
-    slider(
-        ui,
-        vr,
-        vol,
-        if s.dragging_volume { 10.0 } else { 6.0 },
-        0.92,
-        0.26,
-    );
+    let thick = 6.0 + 4.0 * ui.toggle_anim("volume", s.dragging_volume);
+    slider(ui, vr, vol, thick, 0.92, 0.26);
     ui.drag(Rect::new(vr.x, vol_y - 4.0, vr.w, 32.0), Drag::Volume);
 
     let inset = ((r.w - 132.0) / 4.0).max(0.0);
@@ -496,13 +513,14 @@ fn draw_deck(ui: &mut Ui, s: &Shell, track: Option<&Track>, r: Rect) {
 }
 
 fn bottom_glyph(ui: &mut Ui, cx: f32, cy: f32, icon: &str, on: bool, a: Action) {
-    if on {
-        ui.g.rect(Rect::centered(cx, cy, 35.0, 35.0), 7.0, w(0.62));
-        ui.icon_w(icon, cx, cy, 21.0, Weight::Medium, Color::black(0.7));
-    } else {
-        let alpha = if ui.is_pressed(&a) { 0.5 } else { 0.75 };
-        ui.icon_w(icon, cx, cy, 23.0, Weight::Medium, w(alpha));
+    let k = ui.toggle_anim(("glyph", cx as i32), on);
+    let pr = ui.highlight(&a);
+    if k > 0.0 {
+        let side = 35.0 * (0.85 + 0.15 * k);
+        ui.g.rect(Rect::centered(cx, cy, side, side), 7.0, w(0.62 * k));
     }
+    let ink = w(0.75 - 0.25 * pr).mix(Color::black(0.7), k);
+    ui.icon_w(icon, cx, cy, 23.0 - 2.0 * k, Weight::Medium, ink);
     ui.hit(Rect::centered(cx, cy, 48.0, 44.0), a);
 }
 
@@ -565,10 +583,12 @@ fn draw_lyrics(ui: &mut Ui, s: &mut Shell, r: Rect) {
         let target = current
             .map_or(0.0, |i| (ys[i] - r.h * 0.18).max(0.0))
             .min(s.panel_scroll.max);
-        s.lyrics_moving = super::ease(&mut s.lyrics_y, target, 1.0 / 60.0, 8.0);
+        if s.lyrics_target.is_none() {
+            s.snap_lyrics(target);
+        }
+        s.lyrics_target = Some(target);
         s.panel_scroll.y = s.lyrics_y;
     } else {
-        s.lyrics_moving = false;
         s.lyrics_y = s.panel_scroll.y;
     }
     let off = s.lyrics_y;
@@ -588,6 +608,7 @@ fn draw_lyrics(ui: &mut Ui, s: &mut Shell, r: Rect) {
         } else {
             0.4
         };
+        let alpha = ui.anim(("lyric", i), alpha, motion().normal);
         for (n, l) in b.iter().enumerate() {
             ui.text(r.x, by + n as f32 * st.line, l, st, w(alpha));
         }
@@ -602,14 +623,22 @@ fn draw_lyrics(ui: &mut Ui, s: &mut Shell, r: Rect) {
 }
 
 fn mode_pill(ui: &mut Ui, r: Rect, icon: &str, on: bool, a: Action) {
-    ui.g.rect(r, r.h * 0.5, w(if on { 0.76 } else { 0.14 }));
+    let k = ui.toggle_anim(("mode", r.x as i32), on);
+    let pr = ui.press_of(&a);
+    let b = Rect::centered(
+        r.cx(),
+        r.cy(),
+        r.w * (1.0 - 0.05 * pr),
+        r.h * (1.0 - 0.05 * pr),
+    );
+    ui.g.rect(b, b.h * 0.5, w(0.14 + 0.62 * k));
     ui.icon_w(
         icon,
         r.cx(),
         r.cy(),
         18.0,
         Weight::Semibold,
-        if on { Color::black(0.85) } else { w(0.9) },
+        w(0.9).mix(Color::black(0.85), k),
     );
     ui.hit(r, a);
 }
@@ -739,8 +768,9 @@ fn draw_queue(ui: &mut Ui, s: &mut Shell, r: Rect) {
 }
 
 fn menu_row(ui: &mut Ui, r: Rect, icon: &str, label: &str, detail: &str, a: Action) {
-    if ui.is_pressed(&a) {
-        ui.g.rect(r.inset(2.0), 12.0, w(0.1));
+    let h = ui.highlight(&a);
+    if h > 0.0 && a != Action::Noop {
+        ui.g.rect(r.inset(2.0), 12.0, w(0.1 * h));
     }
     ui.icon(icon, r.x + 30.0, r.cy(), 18.0, w(0.9));
     let dw = if detail.is_empty() {
@@ -788,10 +818,10 @@ fn draw_sheet(ui: &mut Ui, s: &mut Shell) {
     ui.g.rect(
         Rect::new(0.0, 0.0, sw, sh),
         0.0,
-        Color::black(0.4 * s.sheet_t),
+        ui.t.overlay_dark
+            .alpha(s.sheet_t.clamp(0.0, 1.0) * (1.0 - (s.sheet_drag / sh).clamp(0.0, 1.0))),
     );
     ui.hit(Rect::new(0.0, 0.0, sw, sh), Action::CloseSheet);
-    ui.g.invalidate_backdrop();
 
     let track = s.player.current().cloned();
     let mut rows: Vec<(&str, String, String, Action)> = Vec::new();
@@ -988,19 +1018,29 @@ fn draw_sheet(ui: &mut Ui, s: &mut Shell) {
     }
 
     let row_h = 50.0;
-    let width = (sw - 16.0).min(MAX_W);
+    let inset = ui.t.sheet_inset;
+    let width = (sw - inset * 2.0).min(MAX_W);
     let content_h = match &sheet {
         Sheet::Offset => 150.0,
         Sheet::Library(_) => sh * 0.72,
         _ => rows.len() as f32 * row_h + 16.0,
     };
-    let height = (content_h + 64.0).min(sh - ui.t.status_h - 20.0);
-    let y = sh - height - 8.0 + (1.0 - s.sheet_t) * 60.0;
+    let height = (content_h + 64.0).min(sh - ui.t.sheet_top);
+    let height = ui.anim("sheet-h", height, motion().normal);
+    let y = sh - height - inset + s.sheet_offset(height + inset);
     let r = Rect::new((sw - width) * 0.5, y, width, height);
-    let radius = ui.t.sheet_radius;
-    ui.glass(r, radius, true);
+    let mut f = ui.face(r, Surface::Panel, true);
+    f.bottom_radius = Some(ui.t.sheet_bottom);
+    f.frost *= s.sheet_t.clamp(0.2, 1.0);
+    ui.g.glass(r, ui.t.sheet_radius, &f);
     ui.hit(r, Action::Noop);
-    ui.g.rect(Rect::centered(r.cx(), r.y + 9.0, 40.0, 4.0), 2.0, w(0.3));
+    let (gw, gh, gt) = ui.t.grabber_size;
+    ui.g.rect(
+        Rect::new(r.cx() - gw * 0.5, r.y + gt, gw, gh),
+        gh * 0.5,
+        ui.t.grabber_dark,
+    );
+    ui.g.opacity = ui.appear(("sheet", std::mem::discriminant(&sheet)), motion().fast);
     ui.line(
         Rect::new(r.x + 22.0, r.y + 22.0, r.w - 44.0, 26.0),
         &title,
@@ -1034,7 +1074,8 @@ fn draw_sheet(ui: &mut Ui, s: &mut Shell) {
                 .enumerate()
             {
                 let b = Rect::new(body.x + 20.0 + i as f32 * (bw + 10.0), by, bw, 40.0);
-                ui.g.rect(b, 20.0, w(0.14));
+                let h = ui.highlight(&Action::OffsetBy(ms));
+                ui.g.rect(b, 20.0, w(0.14 + 0.12 * h));
                 ui.line(b, label, TITLE_M, w(1.0), Align::Center);
                 ui.hit(b, Action::OffsetBy(ms));
             }
@@ -1049,6 +1090,7 @@ fn draw_sheet(ui: &mut Ui, s: &mut Shell) {
                     w(0.6),
                     Align::Center,
                 );
+                ui.g.opacity = 1.0;
                 return;
             }
             s.sheet_scroll
@@ -1103,4 +1145,5 @@ fn draw_sheet(ui: &mut Ui, s: &mut Shell) {
             ui.unclip();
         }
     }
+    ui.g.opacity = 1.0;
 }

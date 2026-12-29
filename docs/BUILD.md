@@ -42,7 +42,7 @@ bitchord-shell 2>&1 | tee /tmp/bitchord-shell.log
 Expected stderr lines:
 
 ```
-[bitchord-shell] bitchord-shell 0.3.0
+[bitchord-shell] bitchord-shell 0.4.0
 [bitchord-shell] framebuffer …
 [bitchord-shell] font: /usr/share/bitchord-shell/fonts/sf_pro_display_regular.otf
 ```

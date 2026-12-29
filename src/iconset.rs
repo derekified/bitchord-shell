@@ -214,6 +214,13 @@ impl Icons {
         true
     }
 
+    pub fn fit(&self, fonts: &Fonts, name: &str, r: Rect) -> Rect {
+        match self.index.get(name) {
+            Some(&(_, Some(ch))) => fonts.symbol_fit(ch, r, Weight::Regular),
+            _ => r,
+        }
+    }
+
     pub fn draw(&self, g: &mut Gfx, fonts: &mut Fonts, name: &str, r: Rect, w: Weight, c: Color) {
         if self.draw_deb(g, name, r, c) {
             return;

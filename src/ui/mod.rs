@@ -1,8 +1,10 @@
 pub mod now_playing;
 pub mod settings;
 
+use crate::anim::{self, Anims, Timing};
 use crate::font::{Align, Fonts, Style, Weight};
-use crate::gfx::Gfx;
+use crate::gfx::{Gfx, Glass};
+use crate::glass::{self, Surface};
 use crate::iconset::Icons;
 use crate::system::{Status, WifiState};
 use crate::theme::{Color, Rect, Theme};
@@ -14,6 +16,7 @@ pub enum Screen {
     Wifi,
     Bluetooth,
     Sync,
+    Glass,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -80,6 +83,9 @@ pub enum Action {
     Key(Key),
     Field(usize),
     Submit,
+    ClearField(usize),
+    Reveal,
+    GlassPreset(usize),
     Noop,
 }
 
@@ -88,11 +94,23 @@ pub enum Drag {
     Scrub,
     Volume,
     Reorder(usize),
+    Toggle,
+    Transparency,
 }
 
 pub struct Hit {
     pub rect: Rect,
     pub action: Action,
+}
+
+#[derive(Clone, Default)]
+pub struct Press {
+    pub action: Option<Action>,
+    pub at: (f32, f32),
+    pub held: bool,
+    pub amount: f32,
+    pub light: f32,
+    pub fade: f32,
 }
 
 pub struct Ui<'a> {
@@ -102,9 +120,12 @@ pub struct Ui<'a> {
     pub t: &'a Theme,
     pub hits: Vec<Hit>,
     pub drags: Vec<(Rect, Drag)>,
-    pub pressed: Option<Action>,
+    pub press: Press,
+    pub anims: Anims,
+    pub transparency: f32,
     pub time: f32,
     clip: Option<Rect>,
+    pub card: Option<Rect>,
 }
 
 impl<'a> Ui<'a> {
@@ -113,7 +134,9 @@ impl<'a> Ui<'a> {
         f: &'a mut Fonts,
         i: &'a Icons,
         t: &'a Theme,
-        pressed: Option<Action>,
+        press: Press,
+        anims: Anims,
+        transparency: f32,
         time: f32,
     ) -> Self {
         Ui {
@@ -123,9 +146,12 @@ impl<'a> Ui<'a> {
             t,
             hits: Vec::new(),
             drags: Vec::new(),
-            pressed,
+            press,
+            anims,
+            transparency,
             time,
             clip: None,
+            card: None,
         }
     }
 
@@ -137,7 +163,7 @@ impl<'a> Ui<'a> {
     }
 
     pub fn hit(&mut self, r: Rect, a: Action) {
-        let mut r = r.offset(0.0, self.g.offset_y);
+        let mut r = self.shift(r);
         if let Some(c) = self.clip {
             r = r.intersect(c);
         }
@@ -147,16 +173,49 @@ impl<'a> Ui<'a> {
     }
 
     pub fn drag(&mut self, r: Rect, d: Drag) {
-        self.drags.push((r.offset(0.0, self.g.offset_y), d));
+        let r = self.shift(r);
+        self.drags.push((r, d));
+    }
+
+    fn shift(&self, r: Rect) -> Rect {
+        r.offset(self.g.offset_x, self.g.offset_y)
     }
 
     pub fn is_pressed(&self, a: &Action) -> bool {
-        self.pressed.as_ref() == Some(a)
+        self.press.held && self.press.action.as_ref() == Some(a)
+    }
+
+    pub fn press_of(&self, a: &Action) -> f32 {
+        if self.press.action.as_ref() == Some(a) {
+            self.press.amount
+        } else {
+            0.0
+        }
+    }
+
+    pub fn highlight(&self, a: &Action) -> f32 {
+        if self.press.action.as_ref() == Some(a) {
+            self.press.fade
+        } else {
+            0.0
+        }
+    }
+
+    pub fn anim(&mut self, k: impl std::hash::Hash, target: f32, timing: Timing) -> f32 {
+        self.anims.get(anim::key(k), target, timing)
+    }
+
+    pub fn appear(&mut self, k: impl std::hash::Hash, timing: Timing) -> f32 {
+        self.anims.get_from(anim::key(k), 0.0, 1.0, timing)
+    }
+
+    pub fn toggle_anim(&mut self, k: impl std::hash::Hash, on: bool) -> f32 {
+        self.anim(k, if on { 1.0 } else { 0.0 }, anim::motion().fast)
     }
 
     pub fn clip(&mut self, r: Rect) {
         self.g.push_clip(r);
-        self.clip = Some(r.offset(0.0, self.g.offset_y));
+        self.clip = Some(self.shift(r));
     }
 
     pub fn unclip(&mut self) {
@@ -210,61 +269,83 @@ impl<'a> Ui<'a> {
     }
 
     pub fn spinner(&mut self, cx: f32, cy: f32, size: f32, c: Color) {
-        let phase = (self.time * 10.0) as usize;
-        for k in 0..8 {
-            let a = k as f32 / 8.0 * std::f32::consts::TAU;
-            let age = (phase + 8 - k % 8) % 8;
-            let alpha = 1.0 - age as f32 / 8.0 * 0.85;
-            let r = size * 0.36;
-            self.g.circle(
+        let phase = (self.time * 12.0) as usize % 12;
+        let width = (size * 0.09).max(1.5);
+        let len = size * 0.3;
+        let r = size * 0.5 - len * 0.5;
+        for k in 0..12 {
+            let a = k as f32 / 12.0 * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
+            let age = (phase + 12 - k) % 12;
+            let alpha = 1.0 - age as f32 / 12.0 * 0.8;
+            self.g.spoke(
                 cx + a.cos() * r,
                 cy + a.sin() * r,
-                size * 0.2,
+                len,
+                width,
+                a,
                 c.alpha(alpha),
             );
         }
     }
 
-    pub fn glass(&mut self, r: Rect, radius: f32, dark: bool) {
-        let (blur, dy, sc) = self.t.glass_shadow;
-        let shadow = if dark {
-            Color::black(0.35)
-        } else {
-            sc.alpha(3.0)
-        };
-        self.g.shadow(r, radius, blur.max(18.0), dy, shadow);
-        let gl = if dark {
-            &self.t.glass_dark
-        } else {
-            &self.t.glass_light
-        };
-        self.g.glass(r, radius, gl);
-        if !dark {
-            self.g.stroke(r, radius, 0.5, Color::black(0.08));
+    pub fn face(&mut self, r: Rect, surface: Surface, dark: bool) -> Glass {
+        let levels = (surface != Surface::Lens).then(|| self.g.levels(r));
+        glass::face(self.t, self.transparency, surface, r, dark, levels)
+    }
+
+    pub fn glass(&mut self, r: Rect, radius: f32, surface: Surface, dark: bool) {
+        let f = self.face(r, surface, dark);
+        self.g.glass(r, radius, &f);
+    }
+
+    pub fn glass_button(&mut self, r: Rect, a: &Action, dark: bool, tint: Option<Color>) -> Rect {
+        let k = self.press_of(a);
+        let grow = |d: f32| ((d * 0.08).min(6.0)) * k;
+        let b = Rect::centered(r.cx(), r.cy(), r.w + grow(r.w), r.h + grow(r.h));
+        let mut f = self.face(b, Surface::Control, dark);
+        if let Some(t) = tint {
+            f.tint = t.alpha(0.94);
         }
+        if self.press.action.as_ref() == Some(a) {
+            let strength = if dark || tint.is_some() { 0.16 } else { 0.3 };
+            let (x, y) = self.press.at;
+            f.press = Some((
+                x - self.g.offset_x,
+                y - self.g.offset_y,
+                strength * self.press.light.clamp(0.0, 1.2),
+            ));
+        }
+        self.g.glass(b, b.h * 0.5, &f);
+        self.hit(r, a.clone());
+        b
+    }
+
+    pub fn symbol_button(&mut self, r: Rect, icon: &str, a: Action, tint: Option<Color>) {
+        let b = self.glass_button(r, &a, false, tint);
+        let ink = if tint.is_some() {
+            Color::white(1.0)
+        } else {
+            self.t.label
+        };
+        let k = b.w / r.w;
+        self.icon_w(icon, b.cx(), b.cy(), 17.0 * k, Weight::Medium, ink);
     }
 
     pub fn status_bar(&mut self, clock: &str, s: &Status, wifi: &WifiState, ink: Color) {
         let cy = self.t.status_h * 0.5;
         let st = self.t.headline;
+        let m = self.t.margin + 12.0;
         self.line(
-            Rect::new(28.0, cy - 11.0, 100.0, 22.0),
+            Rect::new(m, cy - 11.0, 100.0, 22.0),
             clock,
             st,
             ink,
             Align::Left,
         );
-        let mut x = self.w() - 26.0;
+        let mut x = self.w() - m;
         if let Some(level) = s.battery {
-            let body = Rect::new(x - 27.0, cy - 6.5, 25.0, 13.0);
+            let body = Rect::new(x - 25.0, cy - 6.0, 25.0, 12.0);
             if !self.i.draw_deb(self.g, "status.battery", body, ink) {
-                self.g.stroke(body, 3.5, 1.0, ink.alpha(0.4));
-                self.g.rect(
-                    Rect::new(body.right() + 1.0, cy - 2.5, 1.6, 5.0),
-                    0.8,
-                    ink.alpha(0.4),
-                );
-                let inner = body.inset(2.0);
                 let fill = if s.charging {
                     self.t.green
                 } else if level <= 20 {
@@ -272,24 +353,53 @@ impl<'a> Ui<'a> {
                 } else {
                     ink
                 };
-                self.g.rect(
-                    Rect::new(
-                        inner.x,
-                        inner.y,
-                        (inner.w * level as f32 / 100.0).max(2.0),
-                        inner.h,
-                    ),
-                    2.0,
-                    fill,
-                );
                 if s.charging {
-                    self.icon("bolt.fill", body.cx(), cy, 11.0, ink);
+                    self.i.draw(
+                        self.g,
+                        self.f,
+                        "battery.100percent.bolt",
+                        body,
+                        Weight::Regular,
+                        fill,
+                    );
+                } else if level >= 95 {
+                    self.i.draw(
+                        self.g,
+                        self.f,
+                        "battery.100percent",
+                        body,
+                        Weight::Regular,
+                        fill,
+                    );
+                } else if level > 20 && level <= 30 {
+                    self.i.draw(
+                        self.g,
+                        self.f,
+                        "battery.25percent",
+                        body,
+                        Weight::Regular,
+                        fill,
+                    );
+                } else {
+                    let fit = self.i.fit(self.f, "battery.0percent", body);
+                    self.i.draw(
+                        self.g,
+                        self.f,
+                        "battery.0percent",
+                        body,
+                        Weight::Regular,
+                        ink.alpha(0.45),
+                    );
+                    let inner = Rect::new(fit.x + 2.0, fit.y + 2.0, fit.w - 6.5, fit.h - 4.0);
+                    let w = (inner.w * level as f32 / 100.0).max(1.5);
+                    self.g
+                        .rect(Rect::new(inner.x, inner.y, w, inner.h), 1.5, fill);
                 }
             }
-            x = body.x - 7.0;
+            x = body.x - 6.0;
         }
         if wifi.connected.is_some() {
-            let r = Rect::new(x - 17.0, cy - 6.5, 17.0, 13.0);
+            let r = Rect::new(x - 15.0, cy - 6.0, 15.0, 12.0);
             if !self.i.draw_deb(self.g, "status.wifi", r, ink) {
                 self.i
                     .draw(self.g, self.f, "wifi", r, Weight::Semibold, ink);
@@ -297,13 +407,13 @@ impl<'a> Ui<'a> {
             x = r.x - 6.0;
         }
         if let Some(bars) = s.cellular {
-            let r = Rect::new(x - 18.0, cy - 6.0, 18.0, 12.0);
+            let r = Rect::new(x - 17.0, cy - 6.0, 17.0, 12.0);
             if !self.i.draw_deb(self.g, "status.cellular", r, ink) {
                 for k in 0..4 {
                     let h = 4.5 + k as f32 * 2.5;
                     let c = if k < bars { ink } else { ink.alpha(0.3) };
                     self.g.rect(
-                        Rect::new(r.x + k as f32 * 4.8, r.bottom() - h, 3.2, h),
+                        Rect::new(r.x + k as f32 * 4.6, r.bottom() - h, 3.2, h),
                         1.0,
                         c,
                     );
@@ -346,14 +456,4 @@ impl Scroll {
         self.vel *= (-4.0 * dt).exp();
         true
     }
-}
-
-pub fn ease(v: &mut f32, target: f32, dt: f32, rate: f32) -> bool {
-    let d = target - *v;
-    if d.abs() < 0.002 {
-        *v = target;
-        return false;
-    }
-    *v += d * (1.0 - (-rate * dt).exp());
-    true
 }

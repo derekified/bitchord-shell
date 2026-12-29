@@ -1,6 +1,6 @@
 [package]
 name = "bitchord-shell"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 description = "Native Linux BitChord Now Playing shell with iOS 27 settings"
 license = "MIT"

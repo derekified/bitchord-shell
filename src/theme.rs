@@ -1,5 +1,4 @@
 use crate::font::{Style, Weight};
-use crate::gfx::Glass;
 use serde_json::Value;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -118,28 +117,56 @@ pub struct Theme {
     pub tertiary: Color,
     pub grouped: Color,
     pub card: Color,
-    pub fill: Color,
     pub fill_tertiary: Color,
     pub separator: Color,
-    pub gray4: Color,
+    pub overlay: Color,
+    pub overlay_dark: Color,
+    pub grabber: Color,
+    pub grabber_dark: Color,
+    pub chrome: Color,
+    pub gray: Color,
     pub large_title: Style,
     pub title2: Style,
     pub headline: Style,
     pub body: Style,
     pub subheadline: Style,
     pub footnote: Style,
+    pub caption: Style,
+    pub toolbar: Style,
     pub margin: f32,
+    pub readable: f32,
     pub status_h: f32,
+    pub safe_top: f32,
+    pub safe_bottom: f32,
     pub nav_h: f32,
+    pub nav_large: f32,
     pub nav_button: f32,
     pub row_h: f32,
     pub row_pad: f32,
+    pub sep_inset: f32,
+    pub header_h: f32,
+    pub header_pad: f32,
+    pub footer_h: f32,
     pub card_radius: f32,
-    pub icon_ratio: f32,
+    pub field_radius: f32,
+    pub icon_extent: f32,
+    pub icon_glyph: f32,
     pub sheet_radius: f32,
-    pub glass_light: Glass,
-    pub glass_dark: Glass,
-    pub glass_shadow: (f32, f32, Color),
+    pub sheet_bottom: f32,
+    pub sheet_large_radius: f32,
+    pub sheet_inset: f32,
+    pub sheet_top: f32,
+    pub grabber_size: (f32, f32, f32),
+    pub sheet_pad: f32,
+    pub toast_radius: f32,
+    pub spinner: f32,
+    pub spinner_small: f32,
+    pub spinner_gap: f32,
+    pub edge_blur: f32,
+    pub edge_opacity: f32,
+    pub glass_opacity: (f32, f32),
+    pub glass_blur: (f32, f32),
+    pub glass_presets: Vec<(&'static str, f32)>,
 }
 
 fn color(v: &Value) -> Color {
@@ -184,13 +211,23 @@ impl Theme {
         let t = parse(include_str!("../assets/typography.json"));
         let s = parse(include_str!("../assets/spacing.json"));
         let m = parse(include_str!("../assets/materials.json"));
+        let i = parse(include_str!("../assets/icons.json"));
         let comp = &s["components"];
-        let glass = &m["liquidGlass"];
-        let medium = &glass["regular"]["medium"];
-        let web = &m["webApproximation"];
-        let saturate = num(&web["backdropSaturate"]);
-        let blur = num(&web["backdropBlur"]["medium"]);
-        let shadow = &glass["regular"]["small"]["light"]["shadow"];
+        let row = &comp["listRow"];
+        let sheet = &comp["sheet"];
+        let spin = &comp["progressIndicator"];
+        let radius = &s["radius"]["semantic"];
+        let safe = &s["safeArea"]["iphone16Pro"];
+        let edge = &m["scrollEdgeEffect"]["soft"];
+        let tr = &m["transparency"];
+        let derive = |k: &str| {
+            (
+                num(&tr["_derive"][k]["base"]),
+                num(&tr["_derive"][k]["slope"]),
+            )
+        };
+        let grabber = &c["miscellaneous"]["windowGrabber"];
+        let canvas = &i["canvas"];
         Theme {
             blue: color(&c["accents"]["blue"]["light"]),
             green: color(&c["accents"]["green"]["light"]),
@@ -200,38 +237,81 @@ impl Theme {
             tertiary: color(&c["labels"]["tertiary"]["light"]),
             grouped: color(&c["backgroundsGrouped"]["primary"]["light"]),
             card: color(&c["backgroundsGrouped"]["secondary"]["light"]),
-            fill: color(&c["fills"]["primary"]["light"]),
             fill_tertiary: color(&c["fills"]["tertiary"]["light"]),
             separator: color(&c["separators"]["nonOpaque"]["light"]),
-            gray4: color(&c["grays"]["gray4"]["light"]),
+            overlay: color(&c["overlays"]["default"]["light"]),
+            overlay_dark: color(&c["overlays"]["default"]["dark"]),
+            grabber: color(&grabber["light"]).alpha(0.18),
+            grabber_dark: color(&grabber["dark"]).alpha(0.18),
+            gray: color(&c["grays"]["gray"]["light"]),
+            chrome: color(&m["backgroundMaterials"]["chrome"]["light"]),
             large_title: style(&t, "largeTitle", true),
             title2: style(&t, "title2", true),
             headline: style(&t, "headline", false),
             body: style(&t, "body", false),
             subheadline: style(&t, "subheadline", false),
             footnote: style(&t, "footnote", false),
+            caption: style(&t, "caption1", false),
+            toolbar: Style {
+                size: 17.0,
+                line: 20.29,
+                tracking: 0.0,
+                weight: Weight::Medium,
+            },
             margin: num(&s["contentMargin"]["iphone"]["horizontal"]),
+            readable: num(&s["contentMargin"]["readableWidth"]["max"]),
             status_h: num(&comp["statusBar"]["heightRegular"]),
+            safe_top: num(&safe["top"]),
+            safe_bottom: num(&safe["bottom"]),
             nav_h: num(&comp["navigationBar"]["height"]),
+            nav_large: num(&comp["navigationBar"]["largeTitleHeight"]),
             nav_button: num(&comp["navigationBar"]["buttonSize"]),
-            row_h: num(&comp["listRow"]["heightRegular"]),
-            row_pad: num(&comp["listRow"]["paddingHorizontal"]),
-            card_radius: num(&s["radius"]["xxxl"]),
-            icon_ratio: num(&s["radius"]["semantic"]["appIcon"]["gridRatio"]),
-            sheet_radius: num(&glass["regular"]["medium"]["cornerRadius"]),
-            glass_light: Glass {
-                tint: color(&medium["light"]["bg"]),
-                rim: color(&glass["rim"]["smallLight"]).alpha(0.9),
-                saturate,
-                blur,
-            },
-            glass_dark: Glass {
-                tint: color(&medium["dark"]["bg"]),
-                rim: color(&glass["rim"]["smallDark"]).alpha(0.35),
-                saturate,
-                blur,
-            },
-            glass_shadow: (num(&shadow["blur"]), num(&shadow["offsetY"]), color(shadow)),
+            row_h: num(&row["heightRegular"]),
+            row_pad: num(&row["paddingHorizontal"]),
+            sep_inset: num(&row["separatorInset"]),
+            header_h: num(&row["sectionHeaderProminent"]),
+            header_pad: num(&row["sectionHeaderPaddingVertical"]),
+            footer_h: num(&row["footerHeight"]),
+            card_radius: num(&comp["alert"]["textFieldCornerRadius"]),
+            field_radius: num(&s["radius"]["md"]),
+            icon_extent: num(&canvas["squircle"]["curvatureExtentRatio"]),
+            icon_glyph: num(&canvas["safeAreas"]["medium"]["ratio"]),
+            sheet_radius: num(&radius["sheet"]["iphoneMediumTop"]),
+            sheet_bottom: num(&radius["sheet"]["iphoneMediumBottom"]),
+            sheet_large_radius: num(&radius["sheet"]["iphoneLargeTop"]),
+            sheet_inset: num(&sheet["mediumSideInset"]),
+            sheet_top: num(&sheet["largeTopInset"]),
+            grabber_size: (
+                num(&sheet["grabberWidth"]),
+                num(&sheet["grabberHeight"]),
+                num(&sheet["grabberTop"]),
+            ),
+            sheet_pad: num(&sheet["contentPaddingTop"]),
+            toast_radius: num(&radius["notification"]),
+            spinner: num(&spin["spinnerRegular"]),
+            spinner_small: num(&spin["spinnerSmall"]),
+            spinner_gap: num(&spin["spinnerLabelGapSmall"]),
+            edge_blur: num(&edge["containerBlur"]),
+            edge_opacity: num(&edge["layerOpacity"]),
+            glass_opacity: derive("opacityScale"),
+            glass_blur: derive("blurScale"),
+            glass_presets: [
+                ("fullyTinted", "Fully Tinted"),
+                ("tinted", "Tinted"),
+                ("default", "Default"),
+                ("clear", "Clear"),
+                ("ultraClear", "Ultra Clear"),
+            ]
+            .into_iter()
+            .map(|(k, label)| (label, num(&tr["presets"][k]["value"])))
+            .collect(),
         }
+    }
+
+    pub fn glass_preset(&self, v: f32) -> &'static str {
+        self.glass_presets
+            .iter()
+            .min_by(|a, b| (a.1 - v).abs().total_cmp(&(b.1 - v).abs()))
+            .map_or("", |p| p.0)
     }
 }
